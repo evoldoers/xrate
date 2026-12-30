@@ -20,10 +20,13 @@ LG4M and LG4X ([Le, Dang and Gascuel
 2012](https://doi.org/10.1093/molbev/mss112)), the EX2, EX3, EHO, UL2 and UL3
 amino acid mixture models ([Le, Lartillot and Gascuel
 2008](https://doi.org/10.1098/rstb.2008.0180)), and the empirical codon model
-of [Kosiol, Holmes and Goldman 2007](https://doi.org/10.1093/molbev/msm064).
-Its estimates of evolutionary rates agree with those of PAML ([Heger, Ponting
-and Holmes 2009](https://doi.org/10.1093/molbev/msp080)). It is now also
-available within the JBrowse 2 genome browser.
+of [Kosiol, Holmes and Goldman 2007](https://doi.org/10.1093/molbev/msm064),
+and a variant of its EM algorithm was used to estimate the C10–C60 profile
+mixture models ([Le, Gascuel and Lartillot
+2008](https://doi.org/10.1093/bioinformatics/btn445)). xrate's estimates of
+evolutionary rates agree with those of PAML ([Heger, Ponting and Holmes
+2009](https://doi.org/10.1093/molbev/msp080)). It is now also available
+within the JBrowse 2 genome browser.
 
 Models that xrate is capable of fitting range from point substitution
 models (Jukes-Cantor, HKY85, general reversible, codon and amino acid
