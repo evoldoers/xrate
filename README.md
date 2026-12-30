@@ -32,8 +32,7 @@ proteins of Orthoptera ([Chang et al.
 mixture models were estimated with a variant of xrate's EM algorithm ([Le,
 Gascuel and Lartillot 2008](https://doi.org/10.1093/bioinformatics/btn445)).
 xrate's estimates of evolutionary rates agree with those of PAML ([Heger,
-Ponting and Holmes 2009](https://doi.org/10.1093/molbev/msp080)). It is now
-also available within the JBrowse 2 genome browser.
+Ponting and Holmes 2009](https://doi.org/10.1093/molbev/msp080)).
 
 Models that xrate is capable of fitting range from point substitution
 models (Jukes-Cantor, HKY85, general reversible, codon and amino acid
@@ -42,10 +41,10 @@ lineage-specific rates. Grammar files can use macros, and Scheme code for
 models that are easier to compute than to write out.
 
 xrate runs on the command line, and, compiled to WebAssembly, in web
-browsers: this repository includes a web page that runs it and a plugin
-for the JBrowse 2 genome browser.
+browsers: this repository includes a web-based front-end, and a plugin
+for the [JBrowse](https://jbrowse.org/) genome browser.
 
-The web page is at **<https://evoldoers.github.io/xrate/>**, with worked
+A demo of the web front end is at **<https://evoldoers.github.io/xrate/>**, with worked
 examples of each kind of model. It runs xrate in the browser, so alignments
 and grammars stay on the machine that opens it.
 
