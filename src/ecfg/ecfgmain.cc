@@ -525,7 +525,7 @@ void ECFG_main::read_grammars (SExpr* grammar_alphabet_sexpr)
 
       // update timepoint_res for loaded preset grammar (hacky)
       for_const_contents (vector<ECFG_chain>, (*ecfg_iter).second->matrix_set.chain, ec)
-	ec->matrix->timepoint_res = tres;
+	ec->matrix->set_timepoint_res (tres);
 
       // initialise alphabet from grammar (presets use global singleton alphabet objects)
       alph = &grammar[0]->alphabet;

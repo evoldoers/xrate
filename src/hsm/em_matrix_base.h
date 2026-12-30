@@ -72,7 +72,7 @@ struct EM_matrix_base : Irrev_diagonalised_matrix_factory, EM_matrix_params, Pip
   // data
   // primary data (NB we also inherit data from EM_matrix_params)
   const Tree_alignment_database* align_db;  // alignment database
-  double timepoint_res;  // resolution of time for Timepoint_cache
+  double timepoint_res;  // resolution of time for Timepoint_cache; change it with set_timepoint_res()
 
   // secondary data
   Matrix R;  // full rate matrix
@@ -124,6 +124,7 @@ struct EM_matrix_base : Irrev_diagonalised_matrix_factory, EM_matrix_params, Pip
   void init_update_flags (bool default_flag);
   void init_cache (const Tree_alignment_database* align_db = 0, double new_timepoint_res = DEFAULT_TIMEPOINT_RES);
   void add_branch_lengths_to_cache (const PHYLIP_tree& tree);
+  void set_timepoint_res (double new_timepoint_res);  // sets timepoint_res, emptying timepoint_cache if that changes it
   virtual void init_alphabet (const Alphabet& base_alphabet);
 
   // assignment method: initialise a matrix with C=1 from a Substitution_matrix_factory; calls init_matrix & update
@@ -163,6 +164,7 @@ struct EM_matrix_base : Irrev_diagonalised_matrix_factory, EM_matrix_params, Pip
   virtual void diagonalize() = 0;  // delegate to subclass-specific diagonalization method
   void sanitize_eigenvalues();  // ensures no eigenvalues are positive
   void update_timepoint_cache();  // updates timepoint_cache from (S,mu,U); call after update_S()
+  void fill_timepoint (int tp, Timepoint_data& dat) const;  // computes one entry of timepoint_cache from (mu,U,Uinv)
   void update();  // calls all update methods, including diagonalize()
 
   // struct for EM update statistics
