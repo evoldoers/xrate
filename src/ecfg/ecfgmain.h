@@ -60,6 +60,8 @@ struct ECFG_main
 
   bool use_beagle;
   bool use_fast_prune;
+  sstring emission_job_filename;     // if nonempty, write the emission job here and skip the DP
+  sstring emission_tables_filename;  // if nonempty, read emission log-likelihoods from here instead of pruning
   bool stream_outside;
   bool checkpoint_inside;
   bool checkpoint_cyk;
@@ -154,6 +156,10 @@ struct ECFG_main
   void train_grammars();  // can be skipped
   void delete_trainers();  // can be skipped if train_grammars() was skipped
   void delete_loaded_grammars();   // deletes grammars in grammar_to_delete, that were loaded or created by this class (i.e. NOT presets)
+  // emissions computed outside xrate (--emission-job, --emission-tables);
+  // false if the job has been written and this matrix is finished with
+  bool prepare_emissions (ECFG_EM_matrix& matrix);
+
   void annotate_alignments (ostream* align_stream = 0);  // can be skipped
   void copy_trees_to_stock_db();  // copies trees from align_db to stock_db, following tree estimation steps
 

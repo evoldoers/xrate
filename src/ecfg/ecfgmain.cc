@@ -1,4 +1,5 @@
 #include "ecfg/ecfgmain.h"
+#include "ecfg/emitjob.h"
 #include "ecfg/ecfgsexpr.h"
 #include "ecfg/pfold.h"
 #include "ecfg/protgrammar.h"
@@ -180,6 +181,9 @@ void ECFG_main::init_opts (const char* desc)
 
   opts.add ("fp -fast-prune", use_fast_prune = true, "do Felsenstein pruning in probability space, rescaling to avoid underflow", true,
 	    "lp -log-prune", "do Felsenstein pruning in log space, as earlier versions did by default; slower and less exact, for reproducing earlier results (runs that need only the Inside algorithm prune in probability space regardless, as they always did)");
+
+  opts.add ("ej -emission-job", emission_job_filename, "describe this run's emission log-likelihoods as a job for an external engine, write it to this file as JSON, and stop before the DP", false);
+  opts.add ("et -emission-tables", emission_tables_filename, "read emission log-likelihoods computed by an external engine from this file, in place of Felsenstein pruning", false);
 
   opts.newline();
   opts.print_title ("Memory");
@@ -634,8 +638,51 @@ void ECFG_main::delete_loaded_grammars()
     delete *g;
 }
 
+// Emissions computed outside xrate, in place of the matrix's own Felsenstein
+// pruning: --emission-job describes the work and stops, --emission-tables
+// reads the answers back. Returns false if the job has been written, in which
+// case the caller is done with this matrix. Call it before fill(), where
+// compute_phylo_likelihoods_with_beagle() is called, so that the tables reach
+// the Inside and Outside algorithms the same way.
+bool ECFG_main::prepare_emissions (ECFG_EM_matrix& matrix)
+{
+  if (!emission_job_filename.size() && !emission_tables_filename.size())
+    return true;
+
+  const ECFG_emission_job job (matrix);
+
+  if (emission_job_filename.size())
+    {
+      ofstream out (emission_job_filename.c_str());
+      if (!out)
+	THROWEXPR ("Couldn't write the emission job to " << emission_job_filename);
+      job.write_json (out);
+      CTAG(6,XRATE) << "Wrote the emission job to " << emission_job_filename
+		    << "; stopping before the DP\n";
+      return false;
+    }
+
+  ifstream in (emission_tables_filename.c_str());
+  if (!in)
+    THROWEXPR ("Couldn't read emission tables from " << emission_tables_filename);
+  vector<vector<Loge> > tables;
+  sstring error;
+  if (!job.read_tables (in, tables, error))
+    THROWEXPR ("The emission tables in " << emission_tables_filename
+	       << " don't fit this run: " << error);
+  job.use_tables (matrix, tables);
+  CTAG(6,XRATE) << "Read this run's emission log-likelihoods from " << emission_tables_filename << "\n";
+  return true;
+}
+
 void ECFG_main::annotate_alignments (ostream* align_stream)
 {
+  // the job describes one matrix, so it needs one alignment and one grammar
+  if ((emission_job_filename.size() || emission_tables_filename.size())
+      && (align_db.size() != 1 || grammar.size() != 1))
+    THROWEXPR ("--emission-job and --emission-tables need exactly one alignment and one grammar; this run has "
+	       << align_db.size() << " alignments and " << grammar.size() << " grammars");
+
   if (missing_trees())
     THROWEXPR("All alignments must be annotated with trees before annotation can begin");
 
@@ -770,6 +817,11 @@ void ECFG_main::annotate_alignments (ostream* align_stream)
 							     cyk_groups, cyk_block, cyk_reach, cyk_pinned);
 	      if (use_beagle)
 		cyk_mx->compute_phylo_likelihoods_with_beagle();
+	      if (!prepare_emissions (*cyk_mx))
+		{
+		  delete cyk_mx;
+		  return;
+		}
 	      cyk_mx->fill();
 	      const Loge cyk_loglike = cyk_mx->final_loglike;
 	      zero_likelihood = (cyk_loglike <= -InfinityLoge);
@@ -895,6 +947,11 @@ void ECFG_main::annotate_alignments (ostream* align_stream)
 		    }
 		  else if (use_beagle)
 		    inside_mx->compute_phylo_likelihoods_with_beagle();
+		  else if (!prepare_emissions (*inside_mx))
+		    {
+		      delete inside_mx;
+		      return;
+		    }
 
 		  inside_mx->fill();
 		}
