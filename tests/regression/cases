@@ -95,6 +95,13 @@ hky85-train              | -g grammars/hky85.eg -t $OUT/trained.eg tests/data/tr
 coords-suffix-score      | -g grammars/rev.eg -s tests/data/tree-coords.stk
 coords-suffix-ancrec     | -g grammars/rev.eg -ar tests/data/tree-coords.stk
 
+# A #=GS line can annotate an internal node of the tree rather than a row, and
+# its tag and value must still come out apart: the name column has to be wide
+# enough for the node's name and the tag together. In
+# tests/data/gs-internal-node.stk both internal nodes carry a tag longer than
+# any row name.
+gs-internal-node         | -g grammars/hky85.eg tests/data/gs-internal-node.stk
+
 # --params gives a parameter the value another grammar file gives the parameter
 # of that name, and --freeze-params then holds those values while the rest of
 # the grammar trains. tests/data/hky85-trained.eg is grammars/hky85.eg fitted
