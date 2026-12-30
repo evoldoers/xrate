@@ -112,13 +112,23 @@ figure for printing.
 | `xrate-runner.js` | Runs xrate (`xrate-web.mjs` and `xrate-web.wasm`, built by `make wasm`) from JavaScript |
 | `xrate-worker.js` | A Web Worker that runs xrate with `xrate-runner.js` |
 | `xrate-client.js` | Runs jobs in that worker from the page, with progress and cancellation |
+| `xrate-emissions.js` | Loads the emission engine (`emissions/`, from `webgpu/src/`) and asks for a GPU device, once per thread |
 
-`make web` copies these, the WebAssembly build, `grammars/` and the example
-alignments into `build/web`.
+`make web` copies these, the WebAssembly build, the emission engine,
+`grammars/` and the example alignments into `build/web`.
+
+Felsenstein pruning is most of an annotation run, so a run that is not
+training asks for its emission log-likelihoods from WebGPU: xrate describes
+them as a job, WGSL kernels compute them, and xrate reads them back in place
+of pruning. A browser with no WebGPU, or only a software adapter, prunes on
+the CPU as before, and so does a training run. The log says which happened.
+[webgpu/README.md](../webgpu/README.md) and
+[doc/WebGPU.md](../doc/WebGPU.md) describe the engine and what it is tested
+against.
 
 ## Using xrate from your own JavaScript
 
-The last three files are independent of the page, and can be used to run
+The last four files are independent of the page, and can be used to run
 xrate from other web applications (the JBrowse plugin in `jbrowse/packages/plugin-xrate/` does).
 In a page, run xrate in a worker so that long jobs don't freeze it:
 

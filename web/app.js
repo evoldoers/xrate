@@ -263,6 +263,10 @@ async function run() {
     const result = await xrate.run({
       args,
       files,
+      // an annotation run can have its emission log-likelihoods computed on
+      // the GPU, if this browser has one worth using (xrate-emissions.js); a
+      // training run collects counts the engine says nothing about
+      emissions: $('opt-train').checked ? undefined : 'gpu',
       onStderr: (line) => {
         log.push(line);
         if (results.length === 1) appendLog(line);
