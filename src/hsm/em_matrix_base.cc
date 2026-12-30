@@ -121,12 +121,24 @@ const EM_matrix_base::Timepoint_data& EM_matrix_base::timepoint_data (double t) 
   if (map_iter == timepoint_cache.end())
     {
       CTAG(4,RATE_EM) << "Adding timepoint " << t << " to cache\n";
-      ((Timepoint_cache&) timepoint_cache)[tp] = Timepoint_data (m());  // cast away const
-      map_iter = timepoint_cache.find (tp);
-	  // current implementation recalculates all timepoints - could easily be optimized
-	  ((EM_matrix_base&) (*this)).update_timepoint_cache(); // cast away const again
+      // The other timepoints are up to date (see set_timepoint_res() and update()),
+      // so this computes the new one alone: the cost of filling the cache is
+      // linear in the number of distinct branch lengths.
+      Timepoint_data& dat = ((Timepoint_cache&) timepoint_cache)[tp];  // cast away const
+      dat = Timepoint_data (m());
+      fill_timepoint (tp, dat);
+      return dat;
     }
   return map_iter->second;
+}
+
+void EM_matrix_base::set_timepoint_res (double new_timepoint_res)
+{
+  // the cache is keyed by multiples of timepoint_res, so its entries are
+  // for other times at another resolution
+  if (new_timepoint_res != timepoint_res)
+    timepoint_cache.clear();
+  timepoint_res = new_timepoint_res;
 }
 
 void EM_matrix_base::update_R()
@@ -176,51 +188,50 @@ void EM_matrix_base::update_log_pi()
 void EM_matrix_base::update_timepoint_cache()
 {
   CTAG(3,RATE_EM RATE_EM_CACHE) << "Updating cached M() & J()\n";
-  // loop over timepoints
   for_contents (Timepoint_cache, timepoint_cache, tp_data)
+    fill_timepoint (tp_data->first, tp_data->second);
+}
+
+void EM_matrix_base::fill_timepoint (int tp, Timepoint_data& dat) const
+{
+  const double T = tp * timepoint_res;
+
+  if (CTAGGING(2,RATE_EM_CACHE))
+    CL << "Calculating M() & J() for time T=" << T << "\n";
+
+  // calculate exp_mu_T vector
+  vector<Complex> exp_mu_T (m());
+  for (int k = 0; k < m(); ++k)
+    exp_mu_T[k] = exp (mu[k] * T);
+
+  // fill M()
+  for (int i = 0; i < m(); ++i)
+    for (int j = 0; j < m(); ++j)
+      {
+	double sum = 0;
+	for (int k = 0; k < m(); ++k)
+	  sum += std::real (U(i,k) * exp_mu_T[k] * Uinv(k,j));
+	sum = max (sum, tp==0 ? 0.0 : min_prob);
+	dat.M(i,j) = Prob2Nats (sum);
+	dat.P(i,j) = Nats2Prob (dat.M(i,j));
+      }
+
+  // fill J()
+  for (int k = 0; k < m(); ++k)
+    for (int l = 0; l < m(); ++l)
+      {
+	const Complex mu_diff = mu[k] - mu[l];
+	dat.J(k,l) =
+	  (k == l || abs(mu_diff) <= EM_matrix_eigenvalue_tolerance)   // EQUIVALENT EIGENVALUE HACK: IH, 4/20/2005
+	  ? (T * exp_mu_T[k])
+	  : (exp_mu_T[k] - exp_mu_T[l]) / mu_diff;
+      }
+
+  // log
+  if (CTAGGING(1,RATE_EM_CACHE))
     {
-      const int tp = tp_data->first;
-      Timepoint_data& dat = tp_data->second;
-      
-      const double T = tp * timepoint_res;
-
-      if (CTAGGING(2,RATE_EM_CACHE))
-	CL << "Calculating M() & J() for time T=" << T << "\n";
-
-      // calculate exp_mu_T vector
-      vector<Complex> exp_mu_T (m());
-      for (int k = 0; k < m(); ++k)
-	exp_mu_T[k] = exp (mu[k] * T);
-      
-      // fill M()
-      for (int i = 0; i < m(); ++i)
-	for (int j = 0; j < m(); ++j)
-	  {
-	    double sum = 0;
-	    for (int k = 0; k < m(); ++k)
-	      sum += std::real (U(i,k) * exp_mu_T[k] * Uinv(k,j));
-	    sum = max (sum, tp==0 ? 0.0 : min_prob);
-	    dat.M(i,j) = Prob2Nats (sum);
-	    dat.P(i,j) = Nats2Prob (dat.M(i,j));
-	  }
-
-      // fill J()
-      for (int k = 0; k < m(); ++k)
-	for (int l = 0; l < m(); ++l)
-	  {
-	    const Complex mu_diff = mu[k] - mu[l];
-	    dat.J(k,l) =
-	      (k == l || abs(mu_diff) <= EM_matrix_eigenvalue_tolerance)   // EQUIVALENT EIGENVALUE HACK: IH, 4/20/2005
-	      ? (T * exp_mu_T[k])
-	      : (exp_mu_T[k] - exp_mu_T[l]) / mu_diff;
-	  }
-
-      // log
-      if (CTAGGING(1,RATE_EM_CACHE))
-	{
-	  CL << "M(i,j) at T=" << T << ":\n" << dat.M;
-	  CL << "J(k,l) at T=" << T << ":\n" << dat.J;
-	}
+      CL << "M(i,j) at T=" << T << ":\n" << dat.M;
+      CL << "J(k,l) at T=" << T << ":\n" << dat.J;
     }
 }
 

@@ -111,7 +111,7 @@ ECFG_matrix_set::ECFG_matrix_set (const ECFG_matrix_set& ems)
       if (ec->matrix)  // avoid null pointer errors for lineage-dependent models
 	{
 	  (EM_matrix_params&) *new_chain.matrix = *ec->matrix;
-	  new_chain.matrix->timepoint_res = ec->matrix->timepoint_res;
+	  new_chain.matrix->set_timepoint_res (ec->matrix->timepoint_res);
 	}
     }
 }
