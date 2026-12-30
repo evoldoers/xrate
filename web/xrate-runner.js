@@ -57,6 +57,9 @@ const WORKDIR = '/work';
  *   moduleUrl when the browser has JavaScript Promise Integration and there is
  *   an engine to answer it
  * @property {string} [jspiWasmUrl]  URL of xrate-web-jspi.wasm
+ * @property {{ device: string, tables: Function, values: Function }} [engine]
+ *   an emission engine to use instead of asking for a GPU device, for tests
+ *   and for a host that has its own
  * @property {Function} [createModule]  the factory exported by xrate-web.mjs
  * @property {WebAssembly.Module} [wasmModule]  xrate-web.wasm, compiled
  * @property {BufferSource} [wasmBinary]  the bytes of xrate-web.wasm
@@ -95,22 +98,35 @@ export class XrateRunner {
     // Prefer the JSPI build, which waits in process for the emissions instead
     // of writing a job out and being run twice. It is worth loading only if
     // there is an engine to wait for; it behaves like the plain build for
-    // every other run.
+    // every other run. A build that was not deployed beside this one, or that
+    // will not load for any other reason, leaves the plain build and the
+    // two-phase route, which is what every browser without JSPI uses.
     this.engine = undefined;
     const { jspiModuleUrl, jspiWasmUrl } = this.options;
     if (jspiModuleUrl && typeof WebAssembly.Suspending === 'function' && !this.options.createModule)
-      this.engine = await emissionEngine(this.options.emissionsUrl);
-    const jspi = Boolean(this.engine);
-    const moduleUrl = jspi ? jspiModuleUrl : this.options.moduleUrl;
-    const wasmUrl = jspi ? jspiWasmUrl : this.options.wasmUrl;
-    const wasmBinary = jspi ? undefined : this.options.wasmBinary;
-    this.inProcess = jspi;
+      this.engine = this.options.engine ?? await emissionEngine(this.options.emissionsUrl);
+    if (this.engine) {
+      try {
+        await this._loadVariant(jspiModuleUrl, jspiWasmUrl, undefined, undefined);
+        this.inProcess = true;
+        return;
+      } catch (err) {
+        this.loadNote = `The JSPI build did not load (${err && err.message ? err.message : err}),`
+          + ' so this run writes its emission job out instead of waiting for it';
+      }
+    }
+    this.inProcess = false;
+    await this._loadVariant(this.options.moduleUrl, this.options.wasmUrl,
+                            this.options.wasmBinary, this.options.wasmModule);
+  }
+
+  async _loadVariant(moduleUrl, wasmUrl, wasmBinary, module) {
     let createModule = this.options.createModule;
     if (!createModule) {
       if (!moduleUrl) throw new Error('XrateRunner: moduleUrl is required');
       createModule = (await import(/* webpackIgnore: true */ moduleUrl)).default;
     }
-    let wasmModule = jspi ? undefined : this.options.wasmModule;
+    let wasmModule = module;
     if (!wasmModule) {
       if (wasmBinary) {
         wasmModule = await WebAssembly.compile(wasmBinary);
@@ -143,10 +159,14 @@ export class XrateRunner {
   async run(job = {}) {
     await this.init();
     if (job.emissions !== 'gpu') return this.runOnce(job);
+    if (this.loadNote) {
+      if (job.onStderr) job.onStderr(this.loadNote);
+      this.loadNote = undefined;   // say it once, not once a window
+    }
     if (this.inProcess)
       return this.runOnce({ ...job, args: [...(job.args || []), '--js-emissions'],
                             xrateEmissions: (text) => this.engine.values(text) });
-    const engine = this.engine ?? await emissionEngine(this.options.emissionsUrl);
+    const engine = this.engine ?? this.options.engine ?? await emissionEngine(this.options.emissionsUrl);
     if (!engine) return this.runOnce(job);
     return this.runWithEngine(job, engine);
   }

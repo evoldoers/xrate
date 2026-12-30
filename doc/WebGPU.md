@@ -412,7 +412,9 @@ WebGPU is asynchronous. xrate's C++ is synchronous and runs inside
    - `XrateRunner` loads it in place of the plain build when
      `WebAssembly.Suspending` is a function and there is an engine worth
      waiting for, and awaits `callMain`, which then returns a promise. No
-     other browser downloads it.
+     other browser downloads it, and a deployment that does not serve it
+     leaves the plain build and the two-phase route, with a line in the log
+     saying so.
    - Each matrix asks for itself, so a run over several alignments is served
      too, which the two-phase route refuses.
    - A host with no `Module.xrateEmissions`, and every build without JSPI,
@@ -558,9 +560,11 @@ All of the following run here, without a GPU:
   `make wasm-jspi` and `make web`): the JSPI build suspends, the host answers
   from the oracle, and the run resumes. Pfold over the gap-stress alignment
   and XDecoder over Purine's 104 columns both annotate exactly as pruning
-  does; a run over two alignments asks the host twice and agrees too; and a
-  host with no engine prunes for itself. It takes xrate's own arguments, so
-  any grammar and alignment can be checked:
+  does; a run over two alignments asks the host twice and agrees too; a host
+  with no engine prunes for itself; and a browser given a JSPI build that is
+  not served falls back to the two-phase route. It needs no GPU, so the Pages
+  workflow runs it. It takes xrate's own arguments, so any grammar and
+  alignment can be checked:
   `node webgpu/test/jspi.mjs grammars/XDecoder.eg data/xrate/Purine.stock -l 104`.
 - **JSPI on its own** (`webgpu/jspi/run.mjs`): the mechanism without xrate,
   in Node.js 24 and Chromium.

@@ -5,11 +5,12 @@
 //
 //   make web && make wasm-jspi && make web && node webgpu/test/jspi.mjs [GRAMMAR ALIGNMENT [XRATE ARGS...]]
 //
-// The host here answers from the engine's oracle: exact f64 values, so the
+// The engine here is the prototype's oracle: exact f64 values, so the
 // annotation must come out exactly as a run that prunes for itself, with no
 // GPU involved. The kernels are checked separately (check.mjs, browser.mjs,
 // chain.mjs); what is under test here is the suspend-and-resume itself, which
-// no version of Node.js in this container supports.
+// no version of Node.js in this container supports, and the runner's choice
+// between the two builds.
 //
 // Needs Playwright with its Chromium (npx playwright install chromium).
 import { existsSync, readFileSync } from 'node:fs';
@@ -50,7 +51,43 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>xrate in-p
 import { XrateRunner } from '/xrate-runner.js';
 import { itemsForSignature, prepareJob } from '/emissions/job.js';
 import { computeSignature } from '/emissions/oracle.js';
-import { emissionTables } from '/emissions/tables.js';
+import { emissionTables, packTables } from '/emissions/tables.js';
+
+// The oracle as the engine the runner would otherwise look for a GPU to be:
+// exact f64, so what comes back must be what xrate's own pruning computes. It
+// answers either way the runner can ask - in the heap (values) or as the
+// binary file (tables) - so the same engine serves both routes.
+const oracle = (seen) => ({
+  device: 'the oracle',
+  compute: (text) => {
+    const job = prepareJob (text);
+    const results = {};
+    for (const sig of job.signatures) {
+      const items = itemsForSignature (job, sig);
+      results[sig.index] = { items, values: computeSignature (job, sig, items) };
+    }
+    return { job, tables: emissionTables (job, results) };
+  },
+  values: async function (text) {
+    const started = performance.now ();
+    const { tables } = this.compute (text);
+    let n = 0;
+    for (const t of tables) n += t.length;
+    const out = new Float64Array (n);
+    let at = 0;
+    for (const t of tables) { out.set (t, at); at += t.length; }
+    seen.calls.push ('values');
+    seen.values += n;
+    seen.ms += performance.now () - started;
+    return out;
+  },
+  tables: async function (text) {
+    const { job, tables } = this.compute (text);
+    seen.calls.push ('tables');
+    return packTables (job, tables, 8);
+  },
+});
+
 window.go = async (files, args) => {
   if (typeof WebAssembly.Suspending !== 'function') return { jspi: false };
   const plain = new XrateRunner ({ moduleUrl: '/xrate-web.mjs', wasmUrl: '/xrate-web.wasm' });
@@ -59,67 +96,64 @@ window.go = async (files, args) => {
   const pruned = await plain.run ({ args, files });
   const prunedMs = performance.now () - t0;
 
-  // the oracle as the host's engine: exact, and no GPU in the way
-  let calls = 0, values = 0, hostMs = 0;
-  const xrateEmissions = async (text) => {
-    ++calls;
-    const started = performance.now ();
-    const job = prepareJob (text);
-    const results = {};
-    for (const sig of job.signatures) {
-      const items = itemsForSignature (job, sig);
-      results[sig.index] = { items, values: computeSignature (job, sig, items) };
-    }
-    const tables = emissionTables (job, results);
-    let n = 0;
-    for (const t of tables) n += t.length;
-    const out = new Float64Array (n);
-    let at = 0;
-    for (const t of tables) { out.set (t, at); at += t.length; }
-    values += n;
-    hostMs += performance.now () - started;
-    return out;
-  };
-  const jspi = new XrateRunner ({ moduleUrl: '/xrate-web-jspi.mjs', wasmUrl: '/xrate-web-jspi.wasm' });
+  // the whole route, as the web front end and the plugin ask for it
+  const seen = { calls: [], values: 0, ms: 0 };
+  const jspi = new XrateRunner ({ moduleUrl: '/xrate-web.mjs', wasmUrl: '/xrate-web.wasm',
+                                  jspiModuleUrl: '/xrate-web-jspi.mjs', jspiWasmUrl: '/xrate-web-jspi.wasm',
+                                  engine: oracle (seen) });
   await jspi.init ();
   const log = [];
   const t1 = performance.now ();
-  const computed = await jspi.runOnce ({ args: [...args.slice (0, -1), '--js-emissions', args[args.length - 1]],
-                                         files, xrateEmissions, onStderr: (line) => log.push (line) });
+  const computed = await jspi.run ({ args, files, emissions: 'gpu', onStderr: (line) => log.push (line) });
   const computedMs = performance.now () - t1;
-  const timedHostMs = hostMs;   // the runs below add to hostMs, and are not timed
+  const hostMs = seen.ms;   // the runs below add to it, and are not timed
 
-  // and that a host with no engine still runs, pruning for itself
+  // a host with no engine at all: xrate prunes for itself and says so
   const alone = await jspi.runOnce ({ args: [...args.slice (0, -1), '--js-emissions', args[args.length - 1]], files });
 
   // two alignments in one run: each matrix asks the host for itself, which the
   // two-phase route cannot do, since one file holds one job
   const twice = { ...files, 'alignment.stk': files['alignment.stk'] + files['alignment.stk'] };
-  const before = calls;
-  const both = await jspi.runOnce ({ args: [...args.slice (0, -1), '--js-emissions', args[args.length - 1]],
-                                     files: twice, xrateEmissions });
+  const before = seen.calls.length;
+  const both = await jspi.run ({ args, files: twice, emissions: 'gpu' });
+  const perAlignment = seen.calls.length - before;
   const bothPruned = await plain.run ({ args, files: twice });
 
+  // and a browser that has JSPI, and an engine, but no JSPI build served: the
+  // runner must fall back to the plain build and the two-phase route
+  const missingLog = [];
+  const missing = new XrateRunner ({ moduleUrl: '/xrate-web.mjs', wasmUrl: '/xrate-web.wasm',
+                                     jspiModuleUrl: '/gone/xrate-web-jspi.mjs',
+                                     jspiWasmUrl: '/gone/xrate-web-jspi.wasm',
+                                     engine: oracle (seen) });
+  await missing.init ();
+  const fellBack = await missing.run ({ args, files, emissions: 'gpu', onStderr: (line) => missingLog.push (line) });
+
   const gc = (r) => r.stdout.split ('\\n').filter ((line) => line.startsWith ('#=GC'));
-  return { jspi: true, calls, values, log, prunedMs, computedMs, hostMs: timedHostMs,
-           perAlignment: calls - before,
-           exit: [pruned.exitCode, computed.exitCode, alone.exitCode, both.exitCode, bothPruned.exitCode],
+  return { jspi: true, calls: seen.calls, values: seen.values, log, missingLog, prunedMs, computedMs, hostMs,
+           perAlignment, inProcess: [jspi.inProcess, missing.inProcess],
+           exit: [pruned.exitCode, computed.exitCode, alone.exitCode, both.exitCode, bothPruned.exitCode,
+                  fellBack.exitCode],
            pruned: gc (pruned), computed: gc (computed), alone: gc (alone),
-           both: gc (both), bothPruned: gc (bothPruned) };
+           both: gc (both), bothPruned: gc (bothPruned), fellBack: gc (fellBack) };
 };
 </script></body></html>`;
 
 const { chromium } = await loadPlaywright ();
 const browser = await chromium.launch ({ headless: true, args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage ();
-page.on ('console', (m) => { if (m.type () === 'error' || process.env.VERBOSE) console.log ('[page]', m.text ()); });
+page.on ('console', (m) => {
+  // one 404 is this test's own: the JSPI build it hides to check the fallback
+  if (process.env.VERBOSE || (m.type () === 'error' && !/Failed to load resource/.test (m.text ())))
+    console.log ('[page]', m.text ());
+});
 page.on ('pageerror', (e) => console.log ('[page error]', e.message));
 await page.route ('http://localhost/**', (route) => {
   const path = new URL (route.request ().url ()).pathname;
   if (path === '/' || path === '/index.html')
     return route.fulfill ({ status: 200, contentType: 'text/html', body: PAGE });
   const file = join (webDir, normalize (path).replace (/^\/+/, ''));
-  if (!existsSync (file)) return route.fulfill ({ status: 404, body: 'not found' });
+  if (path.startsWith ('/gone/') || !existsSync (file)) return route.fulfill ({ status: 404, body: 'not found' });
   const type = file.endsWith ('.wasm') ? 'application/wasm'
     : /\.m?js$/.test (file) ? 'text/javascript' : 'application/octet-stream';
   return route.fulfill ({ status: 200, contentType: type, body: readFileSync (file) });
@@ -129,29 +163,35 @@ const result = await page.evaluate (([f, a]) => window.go (f, a), [files, args])
 await browser.close ();
 
 const fail = (why) => { console.log (`FAIL: ${why}`); process.exit (1); };
-if (!result.jspi) fail ("this Chromium has no WebAssembly.Suspending, so there is no JSPI to test");
-const { calls, values, log, prunedMs, computedMs, hostMs, perAlignment, exit, pruned, computed, alone,
-        both, bothPruned } = result;
+if (!result.jspi) fail ('this Chromium has no WebAssembly.Suspending, so there is no JSPI to test');
+const { calls, values, log, missingLog, prunedMs, computedMs, hostMs, perAlignment, inProcess, exit,
+        pruned, computed, alone, both, bothPruned, fellBack } = result;
 const secs = (ms) => `${(ms / 1000).toFixed (2)} s`;
-console.log (`${calls} call(s) to the host over ${exit.length - 1} run(s), for ${values} emission log-likelihoods in all`);
+console.log (`${calls.length} call(s) to the engine, for ${values} emission log-likelihoods in all`);
 console.log (`pruning on the CPU:   ${secs (prunedMs)}`);
-console.log (`waiting for the host: ${secs (computedMs)} (${secs (hostMs)} of it in the host, which is the oracle`
-             + ` on the CPU, so the rest is what the route itself costs)`);
-if (process.env.VERBOSE) for (const line of log) console.log (`  ${line}`);
+console.log (`waiting for the host: ${secs (computedMs)} (${secs (hostMs)} of it in the engine, which is the oracle`
+             + ' on the CPU, so the rest is what the route itself costs)');
+if (process.env.VERBOSE) for (const line of [...log, ...missingLog]) console.log (`  ${line}`);
 if (exit.some ((code) => code !== 0)) fail (`xrate exited with ${exit.join (', ')}`);
-if (!calls) fail ('xrate never asked the host for its emissions');
+if (!inProcess[0]) fail ('the runner did not load the JSPI build');
+if (calls[0] !== 'values') fail (`the first run asked the engine for '${calls[0]}', not the heap`);
 if (!computed.length) fail ('the run wrote no #=GC annotation');
 if (!log.some ((line) => /JavaScript computed this run's emission log-likelihoods/.test (line)))
   fail ('xrate did not report using what the host computed');
-for (let i = 0; i < Math.max (pruned.length, computed.length); ++i)
-  if (pruned[i] !== computed[i])
-    fail (`the annotation differs\n  pruned:   ${pruned[i]}\n  computed: ${computed[i]}`);
-for (let i = 0; i < Math.max (pruned.length, alone.length); ++i)
-  if (pruned[i] !== alone[i])
-    fail (`a host with no engine did not prune for itself\n  pruned: ${pruned[i]}\n  alone:  ${alone[i]}`);
-if (perAlignment !== 2) fail (`two alignments asked the host ${perAlignment} time(s), not twice`);
-for (let i = 0; i < Math.max (both.length, bothPruned.length); ++i)
-  if (both[i] !== bothPruned[i])
-    fail (`two alignments in one run differ\n  pruned:   ${bothPruned[i]}\n  computed: ${both[i]}`);
-console.log (`${computed.length} annotation row(s) over ${grammarFile}: xrate waits for the host and annotates as pruning does,`
-             + ' asks once per alignment, and prunes for itself when the host has no engine');
+const differs = (a, b, why) => {
+  for (let i = 0; i < Math.max (a.length, b.length); ++i)
+    if (a[i] !== b[i]) fail (`${why}\n  pruned:   ${a[i]}\n  computed: ${b[i]}`);
+};
+differs (pruned, computed, 'the annotation differs');
+differs (pruned, alone, 'a host with no engine did not prune for itself');
+if (perAlignment !== 2) fail (`two alignments asked the engine ${perAlignment} time(s), not twice`);
+differs (bothPruned, both, 'two alignments in one run differ');
+if (inProcess[1]) fail ('the runner claimed a JSPI build that is not served');
+if (!missingLog.some ((line) => /JSPI build did not load/.test (line)))
+  fail ('the runner did not say why it was not waiting in process');
+if (!missingLog.some ((line) => /the oracle computed this run's emission log-likelihoods/.test (line)))
+  fail ('the fallback did not take the two-phase route');
+differs (pruned, fellBack, 'the two-phase fallback differs');
+console.log (`${computed.length} annotation row(s) over ${grammarFile}: xrate waits for the host and annotates as`
+             + ' pruning does, asks once per alignment, prunes for itself when the host has no engine, and takes'
+             + ' the two-phase route where its JSPI build is not served');

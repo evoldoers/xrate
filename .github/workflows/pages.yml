@@ -70,13 +70,17 @@ jobs:
       # 'make test-web' builds the site through its 'web' prerequisite, so this
       # one step does both. They cannot be split without sourcing emsdk in each:
       # every run step is a fresh shell, and 'wasm' is a phony target, so the
-      # test target re-enters it and needs em++ on PATH too.
+      # test target re-enters it and needs em++ on PATH too. 'wasm-jspi' comes
+      # first because 'web' copies that build if it is there, and the site
+      # serves it to browsers that have JSPI and a GPU worth using.
       - name: Build and test the site
         env:
           REQUIRE_PLAYWRIGHT: 1
         run: |
           source ~/emsdk/emsdk_env.sh
+          make wasm-jspi
           make test-web
+          node webgpu/test/jspi.mjs
 
       - uses: actions/configure-pages@v5
 
