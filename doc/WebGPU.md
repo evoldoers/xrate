@@ -656,6 +656,28 @@ several subsequences × states matrices of doubles (CYK, Inside, Outside,
 emissions). Storing emissions per signature instead of per state, and the
 matrices as floats, would roughly halve that. That is separate work.
 
+### What the two-phase route costs
+
+Measured natively on XDecoder at `-l 120`, 1,000 columns, 37 sequences,
+annotating:
+
+| Step | Time |
+| --- | --- |
+| A run that prunes for itself | 30.0 s |
+| Phase 1: parse, build the envelope, write the 5.6 MB job | 0.34 s |
+| Phase 2: parse, envelope, read the 4.2 MB tables, DP, annotate | 4.79 s |
+| **The route without its engine** | **5.1 s** |
+
+So the engine has 24.9 s of budget before the route loses, and the ceiling for
+the route is 30.0/5.1, about **5.9×** — not the 11.6× an emission-free run
+would reach, because the route pays for a second parse, a 5.6 MB job and a
+4.2 MB table file. At 100 sequences the tables are the same size (a table has
+one value per column or subsequence, whatever the number of rows), the job is
+larger, and the ceiling is about 14×.
+
+This is the case for the in-process hook: it removes the second parse and the
+files, leaving the GPU's own time against the DP's 2.7 s.
+
 ## xrate issues found along the way
 
 - **Log-space emissions are inexact** (lookup-table `NatsPSum`): up to
