@@ -36,7 +36,7 @@ export class XratePool {
   run: Executor = async (job: XrateJob, options = {}): Promise<XrateResult> => {
     const client = await this.queue.acquire(options.priority)
     try {
-      return await client.run({ args: job.args, files: job.files, onStderr: options.onStderr })
+      return await client.run({ args: job.args, files: job.files, emissions: job.emissions, onStderr: options.onStderr })
     } finally {
       this.queue.release(client)
     }

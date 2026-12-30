@@ -714,9 +714,22 @@ These apply both to training and to branch-length optimization.
 | `-wig`, `--wiggle` *file* | Write wiggle tracks to *file* instead of `#=GF WIG` lines in the alignment. |
 | `-fp`, `--fast-prune` | Do Felsenstein pruning in probability space, rescaling by powers of two to avoid underflow. This is the default. |
 | `-lp`, `--log-prune` | Do Felsenstein pruning in log space, as earlier versions did by default. Slower, and less exact (log-space sums use a lookup table, with errors of up to about 0.001 nats each); use it to reproduce earlier results. Runs that need only the Inside algorithm prune in probability space regardless, as they always did. |
+| `-ej`, `--emission-job` *file* | Describe this run's emission log-likelihoods as a job for an external engine, write it to *file* as JSON, and stop before the dynamic programming. |
+| `-et`, `--emission-tables` *file* | Read emission log-likelihoods computed by an external engine from *file*, in place of Felsenstein pruning. |
 
 `-bgl` (`--beagle`) is accepted, but this build of `xrate` does not include
 the Beagle library and only prints a warning.
+
+Pruning is most of the work of an annotation run — 72% of one on 8 sequences
+and 96% on 100 — so `-ej` and `-et` let another engine do it, in two phases:
+`xrate ... -ej job.json`, compute the tables, then `xrate ... -et tables.bin`
+for the same run. They describe one dynamic programming matrix, so they need
+one alignment and one grammar, and the values they carry are the emission
+log-likelihoods without the annotation terms, which xrate adds.
+[webgpu/README.md](../webgpu/README.md) describes the two file formats and
+an engine of WGSL kernels that computes them on a GPU; in the browser, the
+web front end and the JBrowse plugin use it for every annotation run on a
+machine whose GPU is worth using.
 
 ### Ancestral reconstruction
 

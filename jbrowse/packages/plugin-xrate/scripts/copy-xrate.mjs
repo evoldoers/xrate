@@ -1,8 +1,14 @@
 // Copies xrate's WebAssembly build and JavaScript interface into the plugin.
-//   src/xrate/   xrate-runner.js and xrate-client.js, bundled into the plugin
+//   src/xrate/   xrate-runner.js, xrate-client.js and xrate-emissions.js,
+//                bundled into the plugin
 //   dist/xrate/  the files loaded at run time: the worker script, the
 //                runner it imports, and xrate-web.mjs/.wasm (built by
 //                'make wasm' in the repository root), and the licenses
+//   dist/emissions/ and dist/xrate/emissions/  the emission engine
+//                (webgpu/src/), which computes a run's emission
+//                log-likelihoods on the GPU. Two copies, because
+//                xrate-emissions.js looks for it next to itself, and that is
+//                the plugin bundle in one case and dist/xrate/ in the other.
 //   dist/aligner/ Nextclade's aligner as WebAssembly and its JavaScript
 //                bindings (built by 'make aligner-wasm'), and its license
 //   dist/fasttree/ FastTree as WebAssembly (built by 'make fasttree-wasm'),
@@ -18,11 +24,23 @@ import { fileURLToPath } from 'node:url'
 
 const plugin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repo = path.resolve(plugin, '../../..')
+// The emission engine (webgpu/src/), which computes a run's emission
+// log-likelihoods on the GPU in place of xrate's own pruning. It goes to two
+// places because xrate-emissions.js looks for it next to itself: bundled into
+// the plugin, that is dist/emissions/; loaded as a file by the worker, it is
+// dist/xrate/emissions/.
+const engine = ['job.js', 'gpu.js', 'oracle.js', 'shader.js', 'tables.js']
 const copies = [
   ['web/xrate-runner.js', 'src/xrate/xrate-runner.js'],
   ['web/xrate-client.js', 'src/xrate/xrate-client.js'],
+  ['web/xrate-emissions.js', 'src/xrate/xrate-emissions.js'],
   ['web/xrate-runner.js', 'dist/xrate/xrate-runner.js'],
   ['web/xrate-worker.js', 'dist/xrate/xrate-worker.js'],
+  ['web/xrate-emissions.js', 'dist/xrate/xrate-emissions.js'],
+  ...engine.flatMap((name) => [
+    [`webgpu/src/${name}`, `dist/emissions/${name}`],
+    [`webgpu/src/${name}`, `dist/xrate/emissions/${name}`],
+  ]),
   ['bin/xrate-web.mjs', 'dist/xrate/xrate-web.mjs'],
   ['bin/xrate-web.wasm', 'dist/xrate/xrate-web.wasm'],
   // xrate's licenses, and chibi-scheme's, which is built into the wasm
@@ -112,7 +130,7 @@ fs.writeFileSync(
   `// Written by scripts/copy-xrate.mjs: a hash of xrate's WebAssembly build\nexport const xrateBuild = '${hash.digest('hex').slice(0, 16)}'\n`,
 )
 console.log(
-  `Copied xrate into src/xrate and dist/xrate, the aligner into dist/aligner, ` +
+  `Copied xrate into src/xrate and dist/xrate, the emission engine into dist/emissions, the aligner into dist/aligner, ` +
     `${haveFastTree ? 'FastTree into dist/fasttree, ' : ''}` +
     `and ${library.grammars.length} grammars (${Math.round(libraryBytes / 1024)} kB) into dist/grammars`,
 )

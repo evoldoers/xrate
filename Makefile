@@ -281,6 +281,11 @@ test-wasm: wasm
 # WEB_EXAMPLES lists the example alignments, as NAME=SOURCE.
 WEBDIR := build/web
 WEB_SRC := $(wildcard web/*.html web/*.css web/*.js web/*.json)
+
+# The emission engine (webgpu/README.md): the modules xrate-emissions.js loads
+# to compute a run's emission log-likelihoods on the GPU. gpu.js needs
+# oracle.js for the rows a tree leaves out.
+EMISSION_ENGINE := $(addprefix webgpu/src/,job.js gpu.js oracle.js shader.js tables.js)
 WEB_EXAMPLES := mammals.stk=tests/data/tree.stk codons.stk=tests/data/codon.stk \
   purine.stk=data/xrate/Purine.stock lysine.stk=data/xrate/Lysine.stock \
   sh2.stk=python/XGram/data/pf00017_withtree.stk
@@ -336,6 +341,8 @@ web: wasm
 	mkdir -p $(WEBDIR)/examples
 	cp $(WEB_SRC) $(WASM_WEB) $(WASM_WEB:.mjs=.wasm) $(WEBDIR)/
 	cp -R grammars $(WEBDIR)/grammars
+	mkdir -p $(WEBDIR)/emissions
+	cp $(EMISSION_ENGINE) $(WEBDIR)/emissions/
 	$(foreach e,$(WEB_EXAMPLES),cp $(lastword $(subst =, ,$(e))) $(WEBDIR)/examples/$(firstword $(subst =, ,$(e))) &&) true
 	grep -v '^#=GF NH' tests/data/tree.stk > $(WEBDIR)/examples/no-tree.stk
 	@echo "Built $(WEBDIR). To try it: python3 -m http.server -d $(WEBDIR)"

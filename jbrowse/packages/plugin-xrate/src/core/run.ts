@@ -171,7 +171,10 @@ export class AnalysisRun {
     if (!this.commands.some((c) => c.label === label)) {
       this.commands.push({ label, command: `xrate ${args.map(quote).join(' ')}` })
     }
-    const result = await this.context.run({ args, files, cache: spec.cache }, { onStderr: this.context.log, priority: options.priority })
+    // the emission engine takes one alignment with one grammar, and has
+    // nothing to say about the counts a training run collects
+    const emissions = !spec.train && !spec.moreAlignments?.length ? ('gpu' as const) : undefined
+    const result = await this.context.run({ args, files, cache: spec.cache, emissions }, { onStderr: this.context.log, priority: options.priority })
     this.done++
     if (result.cached) this.cached++
     this.reportProgress()

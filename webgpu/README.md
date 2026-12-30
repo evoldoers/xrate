@@ -1,6 +1,6 @@
-# WebGPU emissions for xrate (prototype)
+# WebGPU emissions for xrate
 
-A prototype of the design in [doc/WebGPU.md](../doc/WebGPU.md): computing
+The engine of the design in [doc/WebGPU.md](../doc/WebGPU.md): computing
 xrate's phylogenetic emission log-likelihoods (Felsenstein pruning for every
 emitting state and subsequence) on a GPU, from JavaScript, for the
 WebAssembly build of xrate and the JBrowse plugin.
@@ -12,8 +12,15 @@ matrices and root priors, and one **signature** per distinct kind of emission
 signature is *left* (reads only the subsequence's start), *right* (only its
 end) or *pair* (both); a left or right signature is computed once per column,
 a pair signature once per subsequence of the envelope. The engine returns a
-table of log-likelihoods per signature, which xrate would use in place of its
-own `fill_up` (the C++ hook is proposed in doc/WebGPU.md, not implemented).
+table of log-likelihoods per signature, which xrate uses in place of its own
+`fill_up`.
+
+The web front end and the JBrowse plugin load `src/` through
+`web/xrate-emissions.js`, which asks for a device once per thread and turns
+down a software adapter, since that prunes more slowly than xrate's own CPU
+path. `XrateRunner.runWithEngine` then runs the two phases below for any job
+that asks for `emissions: 'gpu'`, and prunes on the CPU if anything is
+missing or fails.
 
 ## Layout
 
@@ -31,7 +38,8 @@ own `fill_up` (the C++ hook is proposed in doc/WebGPU.md, not implemented).
 | `test/check.mjs` | Checks the oracle, or the WebGPU engine under Node.js, against xrate. |
 | `test/browser.mjs` | Checks the WebGPU engine in headless Chromium, on the page and in a Worker. |
 | `test/bench.mjs` | Times an engine on a job. |
-| `test/compute-tables.mjs`, `src/tables.js` | Computes a job's emission tables and writes them in the format xrate reads (`ECFG_emission_job::read_tables`). |
+| `test/compute-tables.mjs`, `src/tables.js` | Computes a job's emission tables and writes them in a format xrate reads (`ECFG_emission_job::read_tables`), text or binary. |
+| `test/chain.mjs` | Checks the whole route in Chromium: the WebAssembly build writes the job, the kernels compute it, xrate reads the tables back. Needs `make web`. |
 | `jspi/` | A demonstration of the in-process transport: C++ (WebAssembly, with wasm exceptions) waiting for an asynchronous WebGPU computation through JSPI. |
 
 ## Running the tests
@@ -73,6 +81,7 @@ without a GPU, Chromium uses SwiftShader):
 
 ```sh
 node test/browser.mjs /tmp/xrate-cases          # main thread and Worker
+make web && node test/chain.mjs                # the whole route, in Chromium
 ```
 
 Each test prints, per case, the number of emissions compared and whether all
@@ -135,20 +144,40 @@ signature does not apply, `"-inf"` for impossible emissions.
 
 ## Feeding the tables back to xrate
 
-`src/ecfg/emitjob.{h,cc}` can read tables back
-(`ECFG_emission_job::read_tables`) and install them in a DP matrix in place
-of xrate's own pruning (`use_tables`). xrate's command line does not expose
-this yet: doc/WebGPU.md proposes options `-emission-job FILE` (write the job
-and skip the DP) and `-emission-tables FILE` (read tables instead of
-pruning). With those, the two-phase run is:
+`src/ecfg/emitjob.{h,cc}` reads tables back
+(`ECFG_emission_job::read_tables`) and installs them in a DP matrix in place
+of xrate's own pruning (`use_tables`). xrate's options `--emission-job FILE`
+(write the job and skip the DP) and `--emission-tables FILE` (read tables
+instead of pruning) make the two-phase run:
 
 ```sh
-xrate -g grammars/XDecoder.eg -l 60 aln.stk -emission-job job.json
-node webgpu/test/compute-tables.mjs --backend=webgpu job.json tables.txt
-xrate -g grammars/XDecoder.eg -l 60 aln.stk -emission-tables tables.txt -wig out.wig
+xrate -g grammars/XDecoder.eg -l 60 aln.stk --emission-job job.json
+node webgpu/test/compute-tables.mjs --backend=webgpu --binary job.json tables.bin
+xrate -g grammars/XDecoder.eg -l 60 aln.stk --emission-tables tables.bin -wig out.wig
 ```
 
-The table format is text:
+Both options describe one DP matrix, so they need one alignment and one
+grammar.
+
+There are two table formats, and `read_tables` tells them apart. The binary
+one is what a job of any size should use: the million values of a
+1,000-column XDecoder run are 4 MB of f32 against 17 MB of text, and parsing
+that text costs more than the GPU saves. `--binary[=4|8]` writes it, with 4-
+or 8-byte values:
+
+```
+char    magic[8]      "xrateET\0"
+uint32  version       1
+uint32  float_bytes   4 or 8
+uint32  signatures    as many as the job has
+uint32  length[signatures]
+        then the values, the tables one after another, little-endian.
+```
+
+An impossible emission travels as a negative infinity, which is what xrate's
+own finite sentinel becomes in f32 anyway.
+
+The text format is the readable one:
 
 ```
 xrate-emission-tables 1

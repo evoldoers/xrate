@@ -17,6 +17,10 @@ export interface XrateResult {
 export interface XrateJob {
   args: string[]
   files: Record<string, string>
+  // compute this run's emission log-likelihoods on the GPU, if there is one
+  // worth using, rather than pruning on the CPU (web/xrate-emissions.js). Only
+  // for a run over one alignment with one grammar.
+  emissions?: 'gpu'
   // false: never answer this job from the result cache (for runs that are
   // not deterministic)
   cache?: boolean

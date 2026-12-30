@@ -34,7 +34,7 @@ gappy-pfold    | -g grammars/pfold.eg webgpu/test/data/gappy.stk
 pfold-strict   | -g $OUT/pfold-strict.eg webgpu/test/data/gappy.stk
 pfold-nogaps   | -g $OUT/pfold-nogaps.eg webgpu/test/data/gappy.stk
 gappy-xdecoder | -g grammars/XDecoder.eg -l 20 webgpu/test/data/gappy.stk
-unattached     | -p rev webgpu/test/data/unattached.stk | xrate bug: stale scratch vector for rows not in the tree (ECFG_EM_matrix::fill_up)
+unattached     | -p rev webgpu/test/data/unattached.stk | rows that the tree leaves out
 gappy-dinuc    | -p dinuc webgpu/test/data/gappy-dna.stk
 gappy-cpg      | -g grammars/cpg-dinuc-r4p16.eg webgpu/test/data/gappy-dna.stk
 classes        | -g grammars/binary-dna.eg tests/data/tree.stk

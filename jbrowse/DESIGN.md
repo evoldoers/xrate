@@ -1208,6 +1208,27 @@ SIMD (`-msimd128`), xrate's fast pruning for HMMs, and multiple threads per
 run (WebAssembly threads need cross-origin isolation, which few JBrowse
 deployments have; separate workers do not).
 
+### Emissions on the GPU
+
+Felsenstein pruning is most of an annotation run — 72% of one on 8 sequences,
+91% on 37 and 96% on 100 — and it is the same calculation for every
+subsequence, so it suits a GPU. An annotation run therefore asks for its
+emission log-likelihoods from WebGPU: xrate describes them as a job
+(`--emission-job`), WGSL kernels compute them, and xrate reads them back
+(`--emission-tables`) instead of pruning. Both phases parse the grammar and
+build the envelope, a second or two, against minutes of emissions.
+
+Each xrate worker asks for a device once and remembers the answer. A thread
+with no WebGPU, or only a software adapter (which prunes more slowly than
+xrate's own CPU path), prunes on the CPU, as do training runs and runs over
+several alignments, which the job does not describe. The kernels work in f32,
+which is closer to the exact values than xrate's log space but can break a CYK
+tie differently: see [doc/WebGPU.md](../doc/WebGPU.md), which also has the
+measurements and what the engine is tested against.
+
+Windows stay: the GPU removes most of the *time* cost of a large window, not
+its memory cost.
+
 ## Milestones
 
 1. **Workspace and core**: move the plugin to `packages/plugin-xrate`,

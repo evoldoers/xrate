@@ -81,8 +81,8 @@ export class XrateClient {
    * @param {import('./xrate-runner.js').XrateJob} [job]
    * @returns {Promise<import('./xrate-runner.js').XrateResult>}
    */
-  run({ args = [], files = {}, stdin = '', onStdout, onStderr } = {}) {
-    return this._submit({ args, files, stdin }, { onStdout, onStderr });
+  run({ args = [], files = {}, stdin = '', emissions, onStdout, onStderr } = {}) {
+    return this._submit({ args, files, stdin, emissions }, { onStdout, onStderr });
   }
 
   // Cancels the running job and any queued ones.

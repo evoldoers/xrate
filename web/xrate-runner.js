@@ -19,6 +19,12 @@
 // Worker (see xrate-worker.js and xrate-client.js) so the page stays
 // responsive.
 
+import { emissionEngine } from './xrate-emissions.js';
+
+// the files the two-phase emission route passes between its phases
+const EMISSION_JOB = 'emissions.job.json';
+const EMISSION_TABLES = 'emissions.tables.bin';
+
 const WORKDIR = '/work';
 
 /**
@@ -28,6 +34,9 @@ const WORKDIR = '/work';
  * @property {string} [stdin]  standard input
  * @property {(line: string) => void} [onStdout]  called with each line of output
  * @property {(line: string) => void} [onStderr]  called with each line of the log
+ * @property {'gpu'} [emissions]  compute this run's emission log-likelihoods on
+ *   the GPU, if there is one worth using, rather than pruning on the CPU. Only
+ *   for a run over one alignment with one grammar: anything else falls back.
  */
 
 /**
@@ -46,6 +55,8 @@ const WORKDIR = '/work';
  * @property {Function} [createModule]  the factory exported by xrate-web.mjs
  * @property {WebAssembly.Module} [wasmModule]  xrate-web.wasm, compiled
  * @property {BufferSource} [wasmBinary]  the bytes of xrate-web.wasm
+ * @property {string} [emissionsUrl]  where the emission engine's modules are
+ *   served from (default: emissions/ next to xrate-emissions.js)
  */
 
 export class XrateRunner {
@@ -55,6 +66,8 @@ export class XrateRunner {
   //   createModule  the factory exported by xrate-web.mjs, if already imported
   //   wasmModule  a compiled WebAssembly.Module, or
   //   wasmBinary  the bytes of xrate-web.wasm (e.g. read from disk in Node.js)
+  //   emissionsUrl  where the emission engine's modules are served from
+  //             (default: emissions/ next to xrate-emissions.js)
   /** @param {XrateRunnerOptions} [options] */
   constructor(options = {}) {
     this.options = options;
@@ -93,7 +106,9 @@ export class XrateRunner {
     this.wasmModule = wasmModule;
   }
 
-  // Runs xrate once.
+  // Runs xrate, for a job as described below. A job that asks for its
+  // emissions on the GPU (emissions: 'gpu') runs in two phases, and falls back
+  // to one if there is no GPU to use (xrate-emissions.js).
   //   args      command-line arguments (without the program name)
   //   files     input files: { name: string | Uint8Array }; names are
   //             relative to the working directory, and may contain '/'
@@ -108,7 +123,59 @@ export class XrateRunner {
    * @param {XrateJob} [job]
    * @returns {Promise<XrateResult>}
    */
-  async run({ args = [], files = {}, stdin = '', onStdout, onStderr } = {}) {
+  async run(job = {}) {
+    if (job.emissions !== 'gpu') return this.runOnce(job);
+    const engine = await emissionEngine(this.options.emissionsUrl);
+    if (!engine) return this.runOnce(job);
+    return this.runWithEngine(job, engine);
+  }
+
+  // The two phases of a run whose emissions come from the engine: xrate
+  // describes the job, the engine computes it, xrate reads the answers back.
+  // Anything that goes wrong falls back to a run that prunes for itself, since
+  // the engine is an optimization and the CPU path is the definition.
+  /**
+   * @param {XrateJob} job
+   * @param {{ device: string, tables: (jobText: string) => Promise<Uint8Array> }} engine
+   * @returns {Promise<XrateResult>}
+   */
+  async runWithEngine(job, engine) {
+    const args = job.args || [];
+    const note = (line) => { if (job.onStderr) job.onStderr(line); };
+    const described = await this.runOnce({ ...job, args: [...args, '--emission-job', EMISSION_JOB] });
+    const text = described.files[EMISSION_JOB];
+    if (described.exitCode !== 0 || typeof text !== 'string') {
+      // the run is one the engine cannot take (several alignments, say), or it
+      // fails for a reason xrate will report again
+      note(`This run does not describe its emissions as a job, so ${engine.device} is not computing them`);
+      return this.runOnce(job);
+    }
+    let tables;
+    try {
+      tables = await engine.tables(text);
+    } catch (err) {
+      note(`${engine.device} could not compute this run's emissions (${err && err.message ? err.message : err}), so xrate is computing them itself`);
+      return this.runOnce(job);
+    }
+    note(`${engine.device} computed this run's emission log-likelihoods`);
+    const annotated = await this.runOnce({
+      ...job,
+      args: [...args, '--emission-tables', EMISSION_TABLES],
+      files: { ...(job.files || {}), [EMISSION_TABLES]: tables },
+    });
+    return {
+      ...annotated,
+      stderr: joinLines([described.stderr, annotated.stderr].filter(Boolean).map((s) => s.replace(/\n$/, ''))),
+      elapsedMs: described.elapsedMs + annotated.elapsedMs,
+    };
+  }
+
+  // Runs xrate once.
+  /**
+   * @param {XrateJob} [job]
+   * @returns {Promise<XrateResult>}
+   */
+  async runOnce({ args = [], files = {}, stdin = '', onStdout, onStderr } = {}) {
     await this.init();
     const stdout = [];
     const stderr = [];

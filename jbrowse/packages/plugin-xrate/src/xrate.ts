@@ -14,6 +14,7 @@ import {
   parseWiggle,
   wiggleFeatures,
 } from './core/annotations'
+import { emissionsBaseUrl } from './emissionsBase'
 import { xrateBaseUrl } from './xrateBase'
 
 export interface XrateResult {
@@ -46,7 +47,8 @@ const GRAMMAR_FILE = 'grammar.eg'
 const WIGGLE_FILE = 'annotation.wig'
 const GFF_FILE = 'annotation.gff'
 
-// The xrate command line and input files for a track.
+// The xrate command line and input files for a track. One alignment, one
+// grammar and no training, so its emissions can go to the GPU.
 export function xrateJob(settings: XrateTrackSettings) {
   const files: Record<string, string> = { [ALIGNMENT_FILE]: settings.alignment }
   const args: string[] = []
@@ -61,7 +63,7 @@ export function xrateJob(settings: XrateTrackSettings) {
   if (kind === 'wiggle') args.push('-wig', WIGGLE_FILE)
   if (kind === 'gff') args.push('-gff', GFF_FILE)
   args.push(ALIGNMENT_FILE)
-  return { args, files }
+  return { args, files, emissions: 'gpu' as const }
 }
 
 // Where the reference row lies in the genome.
@@ -130,13 +132,21 @@ function text(content: string | Uint8Array | undefined) {
 }
 
 // Runs xrate in the current thread (in a worker, e.g. JBrowse's RPC worker).
-let runner: Promise<{ run: (job: { args: string[]; files: Record<string, string> }) => Promise<XrateResult> }> | undefined
+let runner: Promise<{ run: (job: XrateJobHere) => Promise<XrateResult> }> | undefined
 
-export function runXrateHere(job: { args: string[]; files: Record<string, string> }): Promise<XrateResult> {
+interface XrateJobHere {
+  args: string[]
+  files: Record<string, string>
+  // compute this run's emissions on the GPU, if there is one worth using
+  emissions?: 'gpu'
+}
+
+export function runXrateHere(job: XrateJobHere): Promise<XrateResult> {
   if (!runner) {
     runner = import('./xrate/xrate-runner.js').then(({ XrateRunner }) => {
       const base = xrateBaseUrl()
-      return new XrateRunner({ moduleUrl: `${base}xrate-web.mjs`, wasmUrl: `${base}xrate-web.wasm` })
+      return new XrateRunner({ moduleUrl: `${base}xrate-web.mjs`, wasmUrl: `${base}xrate-web.wasm`,
+                               emissionsUrl: emissionsBaseUrl() })
     })
     runner.catch(() => { runner = undefined })
   }

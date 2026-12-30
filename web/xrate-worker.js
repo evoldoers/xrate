@@ -2,7 +2,7 @@
 // Load it as a module worker:
 //   new Worker(new URL('./xrate-worker.js', import.meta.url), { type: 'module' })
 //
-// Messages in:  { id, args, files, stdin }   (see XrateRunner.run)
+// Messages in:  { id, args, files, stdin, emissions }   (see XrateRunner.run)
 //               { id, type: 'init' }         (load xrate without running it)
 // Messages out: { id, type: 'stdout' | 'stderr', line }   while running
 //               { id, type: 'done', result }              when finished
@@ -17,7 +17,7 @@ const wasmUrl = new URL(params.get('wasm') || './xrate-web.wasm', import.meta.ur
 const runner = new XrateRunner({ moduleUrl, wasmUrl });
 
 self.onmessage = async (event) => {
-  const { id, type, args, files, stdin } = event.data;
+  const { id, type, args, files, stdin, emissions } = event.data;
   try {
     if (type === 'init') {
       await runner.init();
@@ -28,6 +28,7 @@ self.onmessage = async (event) => {
       args,
       files,
       stdin,
+      emissions,
       onStdout: (line) => self.postMessage({ id, type: 'stdout', line }),
       onStderr: (line) => self.postMessage({ id, type: 'stderr', line }),
     });

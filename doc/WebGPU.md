@@ -294,7 +294,7 @@ states would need a variant that keeps the partials in global memory.
 
 ## C++ integration
 
-### Committed: the job, and copying tables in
+### The job, and copying tables in
 
 `src/ecfg/emitjob.h` declares:
 
@@ -317,10 +317,22 @@ installs the matrix, clears `fill_up_flag` and adds the annotation terms.
 That is the same path `compute_phylo_likelihoods_with_beagle` takes, so
 ecfgdp needs no changes.
 
-### Proposed: the call site (patch, not committed)
+`read_tables` reads either of two formats, telling them apart by the second
+one's `xrateET` magic:
 
-`ecfgmain.cc` was out of bounds for this work, so the hook is a patch
-(about 40 lines). It adds two options and one method:
+- **Text**, `xrate-emission-tables 1`: a header per signature and its values
+  as words, `-inf` for an impossible emission. Readable, and what a small job
+  should use.
+- **Binary**: version, 4 or 8 bytes a value, the signature lengths, then the
+  values little-endian, with a negative infinity for an impossible emission
+  (which is what xrate's finite sentinel becomes in f32 anyway). A job of any
+  size wants this: the million values of a 1,000-column XDecoder run are 4 MB
+  of f32 against 17 MB of text, and parsing that text costs more than the GPU
+  saves. `webgpu/test/compute-tables.mjs --binary` writes it.
+
+### The call site
+
+`ecfgmain.cc` adds two options and one method:
 
 ```cpp
 opts.add ("ej -emission-job", emission_job_filename, "...write the job and skip the DP", false);
@@ -337,7 +349,7 @@ The CYK emissions are already handed on to Inside-Outside with
 `use_precomputed`, so one table read serves all three algorithms. The
 options require exactly one alignment and one grammar.
 
-### Proposed: the in-process hook for WebAssembly
+### Next: the in-process hook for WebAssembly
 
 For the browser, the job should go to the GPU without being written out as
 JSON:
@@ -375,17 +387,19 @@ that up needs a GPU `fill_down` (milestone 5).
 WebGPU is asynchronous. xrate's C++ is synchronous and runs inside
 `callMain`. Four transports were considered:
 
-1. **Two phases through the filesystem. Works today.** Run xrate with
-   `-emission-job job.json` (parse, build the envelope, write the job, skip
+1. **Two phases through the filesystem. In place.** Run xrate with
+   `--emission-job job.json` (parse, build the envelope, write the job, skip
    the DP). Compute the tables in JavaScript. Run xrate again with
-   `-emission-tables`.
+   `--emission-tables`. `XrateRunner.runWithEngine` does this
+   (`web/xrate-runner.js`), for a job that asks for `emissions: 'gpu'`.
    - It needs no build change, and works wherever WebGPU does.
    - It parses the grammar twice (1.4 s for XDecoder natively).
    - It serves annotation only, not training.
-   - The JSON is bulky: 2.8 MB for the job and 26 MB of text tables at
-     2,000 columns with `-l 120`. A binary format would fix that.
+   - The job is bulky JSON (2.8 MB at 2,000 columns with `-l 120`); the
+     tables come back in the binary format above.
 
-   Tested end to end natively (see [Testing](#testing)).
+   Tested end to end natively and through the WebAssembly build (see
+   [Testing](#testing)).
 2. **JSPI (JavaScript Promise Integration). Recommended next.** Build
    with `-sJSPI`, and C++ can `await` a JavaScript promise through
    `EM_ASYNC_JS`. `webgpu/jspi/` shows it working with `-fwasm-exceptions`,
@@ -437,9 +451,15 @@ alignment (`navigator.hardwareConcurrency − 1` of them).
      once.
 
   Start with (1) and measure.
-- **With the two-phase transport**, the window queue runs phase 1 in an
-  xrate worker, sends the job to the GPU, then runs phase 2 in an xrate
-  worker. With JSPI it is a single run per window.
+- **With the two-phase transport**, `XrateRunner.runWithEngine` runs both
+  phases in the xrate worker that holds the window, computing the tables
+  between them with that worker's own device. Approach (1), then: the device
+  is created once per worker, on first use, and the answer is remembered, so a
+  thread without a GPU looks once. With JSPI it is a single run per window.
+- **What asks for it.** A job carries `emissions: 'gpu'`. The track adapter
+  (`xrateJob`) always sets it, and `AnalysisContext.xrate` sets it for a run
+  that is neither training nor over several alignments, which is what
+  `--emission-job` takes. Everything else prunes on the CPU.
 - **Windows.** GPU emissions remove most of the time cost of larger
   windows, but not the memory cost (see below), so windowing stays. For a
   COVID genome (30 kb) it is required.
@@ -502,16 +522,30 @@ All of the following run here, without a GPU:
     relative differences of up to 6e-6 in a few matrix entries (a different
     libm), and its reference passes the oracle.
 - **Oracle** (`node test/check.mjs`): matches xrate's `Fast_prune` values
-  to 1e-9 (actually ≤ 1.7e-13) on all cases except `unattached`, where xrate
-  is wrong (below).
+  to 1e-9 (actually ≤ 1.7e-13) on all 27 cases.
 - **WebGPU under Node.js** (`--backend=webgpu`, Dawn on SwiftShader) and
   **in Chromium** (`test/browser.mjs`, on the main thread and in a Worker):
   all cases within 2e-3 + 2e-5·|value| nats.
-- **End to end** (patched xrate): `-emission-job`, then
-  `compute-tables.mjs`, then `-emission-tables`, compared with `xrate -fp`:
-  - XDecoder, Pfold, gappy Pfold, protein and CpG: identical `#=GC` lines,
-    and wiggles within 1.3e-9.
+- **End to end**: `--emission-job`, then `compute-tables.mjs`, then
+  `--emission-tables`, compared with a run that prunes for itself:
+  - Pfold over Purine with f64 tables: the whole output, byte for byte. The
+    route itself loses nothing.
+  - XDecoder over Purine (104 columns, 37 sequences): the same `#=GC RdFrame`,
+    `SS_cons` and `SubRate` with f64 and with f32 tables. Its wiggle values
+    differ by up to 7e-4, the worst of them on a posterior of 1.0022 — this is
+    the grammar's unnormalized pgroups (below), not the route.
+  - XDecoder over the gap-stress alignment `test/data/gappy.stk`: f64 gives
+    the same annotation; f32 reads a different frame in 2 of 36 columns, which
+    is the tie described under [Precision](#precision).
   - Codon: the tie described under [Precision](#precision).
+- **The route in a browser** (`node test/chain.mjs`, after `make web`): the
+  WebAssembly build writes the job, the WGSL kernels compute it, and xrate
+  reads the binary tables back, all in Chromium. Pfold's annotation comes out
+  as pruning gives it.
+- **The route in the plugin** (`jbrowse/packages/plugin-xrate`,
+  `test/emissions.test.ts`): `runWithEngine` over the WebAssembly build with
+  the oracle as its engine, and the three ways it falls back — no GPU, an
+  engine that throws, and a run `--emission-job` will not take.
 - **JSPI** (`webgpu/jspi/run.mjs`): Node.js 24 and Chromium.
 - **CI.** Playwright's Chromium includes SwiftShader, so `browser.mjs` can
   run in CI. The jobs and references could be stored as golden files,
@@ -624,13 +658,6 @@ matrices as floats, would roughly halve that. That is separate work.
 
 ## xrate issues found along the way
 
-- **Unattached rows are scored wrongly** (`ECFG_EM_matrix::fill_up`). The
-  scratch vectors `ll_row` and `prob_row` are never cleared, and `init_row`
-  writes only the observed symbols' entries. A row's contribution therefore
-  depends on earlier calls: log 0.25, then log 0.5, then log 0.75, then 0.
-  The fix is to zero `prob_scratch` (and `ll_scratch`) before each
-  `init_row`, in `fill_up` and `fill_down`. The test case `unattached`
-  records this as a known difference.
 - **Log-space emissions are inexact** (lookup-table `NatsPSum`): up to
   0.25 nats per emission (see [Precision](#precision)). For annotation,
   probability-space pruning with rescaling (what `Fast_prune` does, plus
@@ -638,9 +665,11 @@ matrices as floats, would roughly halve that. That is separate work.
 - **XDecoder's parameters are not normalized.** The `PP` pgroup sums to
   1.000431 and the null-model groups to about 1.0003–1.0005. With `-fp`,
   each emission that comes out slightly positive gets a "positive emit
-  log-likelihood" warning: 23,565 of them for 200 columns at `-l 60`.
-- The O(N²·L) envelope loops and the Outside and wiggle inefficiencies
-  above.
+  log-likelihood" warning: 23,565 of them for 200 columns at `-l 60`. Its
+  wiggle posteriors come out above 1 (1.0022 at 104 columns of Purine), and
+  two emission engines that agree to 1e-9 then disagree in the fourth decimal
+  of a posterior. Normalizing the grammar would change its published
+  output.
 
 ## Milestones
 
@@ -653,17 +682,22 @@ In place, and the reason the GPU's remaining share is what it is:
   `get_bif_outr`, `ECFG_outside_matrix::fill_cell` and
   `ECFG_scores::make_wiggle`.
 
+- **The two-phase transport**, in xrate (`--emission-job`,
+  `--emission-tables`, `ECFG_main::prepare_emissions`), in the web runner
+  (`XrateRunner.runWithEngine`), and in the plugin, which asks for it on every
+  annotation run and keeps the CPU path for training and for a thread with no
+  GPU to use. Annotation only.
+- **The binary table format**, which both ends read and write.
+
 What a GPU would still need:
 
-1. **Two-phase transport in the web runner**: the `-emission-job` /
-   `-emission-tables` patch, a binary table format, the GPU worker, feature
-   detection and the CPU fallback. Annotation only.
-2. **JSPI build variant** with the in-process hook (heap views, no JSON),
-   which also serves training's E-step.
-3. **Measure on real GPUs** (at least one discrete and one integrated) and
+1. **JSPI build variant** with the in-process hook (heap views, no JSON),
+   which removes the second parse and also serves training's E-step.
+2. **Measure on real GPUs** (at least one discrete and one integrated) and
    tune: items per workgroup, ordering items for cache locality, chunking
-   very large jobs, streaming the readback, perhaps subgroups.
-4. *(Optional)* GPU `fill_down` for training, following subby's
+   very large jobs, streaming the readback, perhaps subgroups. Every figure
+   here is from SwiftShader, which the code turns down in earnest use.
+3. *(Optional)* GPU `fill_down` for training, following subby's
    eigensubstitution counts; native GPU through Dawn or wgpu-native using
    the same WGSL.
 
@@ -676,6 +710,8 @@ What is left for the CPU after that is the DP itself, a couple of seconds at
   two-phase path elsewhere?
 - Precision policy. GPU f32 emissions are closer to the exact values than
   xrate's default log space, but they can break CYK ties differently from
-  `-fp`. Should results say which engine produced them?
-- Should the unattached-row bug and XDecoder's pgroup normalization be
-  fixed now? Both change existing outputs.
+  `-fp`: on the gap-stress alignment XDecoder reads a different frame in 2 of
+  36 columns, though on Purine's 104 columns every annotation row agrees.
+  Should results say which engine produced them?
+- Should XDecoder's pgroups be normalized? It would change its published
+  output, and until then its wiggle posteriors exceed 1.

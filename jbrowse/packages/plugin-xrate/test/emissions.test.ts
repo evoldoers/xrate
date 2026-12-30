@@ -1,0 +1,92 @@
+// The two-phase emission route: xrate describes its emission log-likelihoods
+// as a job, an engine computes them, and xrate reads them back in place of
+// pruning (web/xrate-emissions.js, doc/WebGPU.md).
+//
+// The engine here is the prototype's oracle rather than its WGSL kernels,
+// because these tests run in Node.js, which has no GPU: the plumbing is what
+// is under test, and the oracle computes the same values exactly. The kernels
+// themselves are checked against xrate over 27 cases by webgpu/test/check.mjs
+// and, in a browser, webgpu/test/browser.mjs.
+import { describe, expect, it } from 'vitest'
+
+import { itemsForSignature, prepareJob } from '../../../../webgpu/src/job.js'
+import { computeSignature } from '../../../../webgpu/src/oracle.js'
+import { emissionTables, packTables } from '../../../../webgpu/src/tables.js'
+
+import { read, xrateRunner } from './simulate'
+
+import type { XrateResult } from '../src/core/xrateOutput'
+
+// The oracle as an emission engine, in f64: exactly what xrate's own pruning
+// is defined to compute.
+function oracleEngine(onJob?: (text: string) => void) {
+  return {
+    device: 'the oracle',
+    tables: async (text: string) => {
+      onJob?.(text)
+      const job = prepareJob(text)
+      const results: Record<number, unknown> = {}
+      for (const sig of job.signatures) {
+        const items = itemsForSignature(job, sig)
+        results[sig.index] = { items, values: computeSignature(job, sig, items) }
+      }
+      return packTables(job, emissionTables(job, results), 8)
+    },
+  }
+}
+
+const gc = (result: XrateResult) => result.stdout.split('\n').filter((line) => line.startsWith('#=GC'))
+
+describe('emissions on an engine', () => {
+  const files = {
+    'alignment.stk': read('webgpu/test/data/gappy.stk'),
+    'grammar.eg': read('grammars/pfold.eg'),
+  }
+  const args = ['-g', 'grammar.eg', 'alignment.stk']
+
+  it('annotates as pruning does', async () => {
+    const runner = xrateRunner()
+    const pruned = await runner.run({ args, files })
+    const jobs: string[] = []
+    const computed = await runner.runWithEngine({ args, files }, oracleEngine((text) => jobs.push(text)))
+    expect(pruned.exitCode).toBe(0)
+    expect(computed.exitCode).toBe(0)
+    expect(gc(computed)).toEqual(gc(pruned))
+    expect(gc(computed).length).toBeGreaterThan(0)
+    // the job describes every emission signature of pfold's two chains
+    const job = JSON.parse(jobs[0]!)
+    expect(job.format).toBe('xrate-emission-job')
+    expect(job.signatures.length).toBeGreaterThan(0)
+  })
+
+  it('prunes for itself when the engine fails', async () => {
+    const runner = xrateRunner()
+    const log: string[] = []
+    const broken = { device: 'a broken engine', tables: async () => { throw new Error('no device') } }
+    const result = await runner.runWithEngine({ args, files, onStderr: (line: string) => log.push(line) }, broken)
+    expect(result.exitCode).toBe(0)
+    expect(gc(result)).toEqual(gc(await runner.run({ args, files })))
+    expect(log.join('\n')).toMatch(/a broken engine could not compute this run's emissions \(no device\)/)
+  })
+
+  it('prunes for itself for a run the engine cannot take', async () => {
+    // two alignments in one job: --emission-job describes one matrix, so xrate
+    // refuses, and the run goes ahead on the CPU
+    const two = { ...files, 'alignment.stk': files['alignment.stk'] + files['alignment.stk'] }
+    const runner = xrateRunner()
+    const log: string[] = []
+    const result = await runner.runWithEngine({ args, files: two, onStderr: (line: string) => log.push(line) },
+                                              oracleEngine())
+    expect(result.exitCode).toBe(0)
+    expect(gc(result).length).toBeGreaterThan(0)
+    expect(log.join('\n')).toMatch(/does not describe its emissions as a job/)
+  })
+
+  it('runs as usual when asked for a GPU there is none of', async () => {
+    // Node.js has no navigator.gpu, so the route is not taken at all
+    const runner = xrateRunner()
+    const asked = await runner.run({ args, files, emissions: 'gpu' })
+    expect(asked.exitCode).toBe(0)
+    expect(gc(asked)).toEqual(gc(await runner.run({ args, files })))
+  })
+})

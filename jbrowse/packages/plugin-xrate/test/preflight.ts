@@ -17,6 +17,7 @@ const needed: { file: string; from: string; how: string }[] = [
   { file: 'bin/xrate-web.wasm', from: repo, how: 'make wasm' },
   { file: 'src/xrate/xrate-runner.js', from: plugin, how: 'pnpm copy-xrate' },
   { file: 'src/xrate/xrate-client.js', from: plugin, how: 'pnpm copy-xrate' },
+  { file: 'src/xrate/xrate-emissions.js', from: plugin, how: 'pnpm copy-xrate' },
 ]
 
 export function setup() {
