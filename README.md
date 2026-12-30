@@ -13,11 +13,19 @@ program, and a model written in a small grammar language, you can:
   under any model;
 - **score** alignments, and reconstruct ancestral sequences.
 
-Models range from point substitution models (Jukes-Cantor, HKY85, general
-reversible, codon and amino acid models) to phylo-HMMs and phylo-SCFGs
-with hidden rate classes and lineage-specific rates. Grammar files can use
-macros, and Scheme code for models that are easier to compute than to
-write out.
+xrate has been used to estimate widely used substitution models, among them
+the LG amino acid matrix ([Le and Gascuel
+2008](https://doi.org/10.1093/molbev/msn067)) and the empirical codon model
+of [Kosiol, Holmes and Goldman 2007](https://doi.org/10.1093/molbev/msm064),
+and its estimates of evolutionary rates agree with those of PAML ([Heger,
+Ponting and Holmes 2009](https://doi.org/10.1093/molbev/msp080)). It is now
+also available within the JBrowse 2 genome browser.
+
+Models that xrate is capable of fitting range from point substitution
+models (Jukes-Cantor, HKY85, general reversible, codon and amino acid
+models) to phylo-HMMs and phylo-SCFGs with hidden rate classes and
+lineage-specific rates. Grammar files can use macros, and Scheme code for
+models that are easier to compute than to write out.
 
 xrate runs on the command line, and, compiled to WebAssembly, in web
 browsers: this repository includes a web page that runs it and a plugin
