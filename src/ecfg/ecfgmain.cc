@@ -662,7 +662,7 @@ bool ECFG_main::prepare_emissions (ECFG_EM_matrix& matrix)
       return false;
     }
 
-  ifstream in (emission_tables_filename.c_str());
+  ifstream in (emission_tables_filename.c_str(), ios::binary);
   if (!in)
     THROWEXPR ("Couldn't read emission tables from " << emission_tables_filename);
   vector<vector<Loge> > tables;

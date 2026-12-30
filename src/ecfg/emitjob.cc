@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <iomanip>
+#include <cstring>
 #include "ecfg/emitjob.h"
 
 bool ECFG_emission_job::same_signature (const ECFG_state_info& a, const ECFG_state_info& b)
@@ -249,8 +250,99 @@ int ECFG_emission_job::table_length (int sig) const
   return signatures[sig].kind == Pair ? (int) subseqs.size() : columns + 1;
 }
 
+// The binary table format, which an engine writes when there are too many
+// values for text to be sensible. Little-endian throughout, since that is
+// what wasm and every platform xrate is built for use.
+//
+//   char     magic[8]   "xrateET\0"
+//   uint32   version    1
+//   uint32   float_bytes  4 or 8
+//   uint32   signatures  as many as the job has
+//   uint32   length[signatures]   each table_length(sig)
+//   then the values, the tables one after another, float_bytes each.
+//
+// An impossible emission is written as a negative infinity, which is what
+// -InfinityLoge becomes in f32 anyway, and is read back as -InfinityLoge.
+#define ECFG_EMISSION_TABLES_MAGIC "xrateET"
+
+static bool read_u32 (istream& in, unsigned int& x)
+{
+  unsigned char b[4];
+  if (!in.read ((char*) b, 4))
+    return false;
+  x = (unsigned int) b[0] | ((unsigned int) b[1] << 8) | ((unsigned int) b[2] << 16) | ((unsigned int) b[3] << 24);
+  return true;
+}
+
+bool ECFG_emission_job::read_binary_tables (istream& in, vector<vector<Loge> >& tables, sstring& error) const
+{
+  unsigned int version = 0, float_bytes = 0, n_sigs = 0;
+  if (!read_u32 (in, version) || version != 1)
+    {
+      error << "binary emission tables of version " << version << "; this build reads version 1";
+      return false;
+    }
+  if (!read_u32 (in, float_bytes) || (float_bytes != 4 && float_bytes != 8))
+    {
+      error << "binary emission tables with " << float_bytes << "-byte values; expected 4 or 8";
+      return false;
+    }
+  if (!read_u32 (in, n_sigs) || n_sigs != signatures.size())
+    {
+      error << "the file has " << n_sigs << " signatures; the job has " << (int) signatures.size();
+      return false;
+    }
+  vector<unsigned int> len (n_sigs, 0);
+  for (unsigned int sig = 0; sig < n_sigs; ++sig)
+    if (!read_u32 (in, len[sig]) || (int) len[sig] != table_length (sig))
+      {
+	error << "signature " << sig << " has " << len[sig] << " values; the job needs " << table_length (sig);
+	return false;
+      }
+  tables.assign (n_sigs, vector<Loge>());
+  vector<char> buf;
+  for (unsigned int sig = 0; sig < n_sigs; ++sig)
+    {
+      vector<Loge>& table = tables[sig];
+      table.resize (len[sig]);
+      buf.resize ((size_t) len[sig] * float_bytes);
+      if (len[sig] && !in.read (&buf[0], (streamsize) buf.size()))
+	{
+	  error << "binary emission tables end inside signature " << sig;
+	  return false;
+	}
+      for (unsigned int i = 0; i < len[sig]; ++i)
+	{
+	  double v;
+	  if (float_bytes == 4)
+	    {
+	      float f;
+	      memcpy (&f, &buf[(size_t) i * 4], 4);
+	      v = f;
+	    }
+	  else
+	    memcpy (&v, &buf[(size_t) i * 8], 8);
+	  if (v != v)
+	    {
+	      error << "signature " << sig << ", entry " << i << ": not a number";
+	      return false;
+	    }
+	  table[i] = v < -InfinityLoge ? -InfinityLoge : v;
+	}
+    }
+  return true;
+}
+
 bool ECFG_emission_job::read_tables (istream& in, vector<vector<Loge> >& tables, sstring& error) const
 {
+  // the binary format announces itself; anything else is read as text
+  char magic[8] = { 0 };
+  const streampos start = in.tellg();
+  if (in.read (magic, 8) && !memcmp (magic, ECFG_EMISSION_TABLES_MAGIC, 8))
+    return read_binary_tables (in, tables, error);
+  in.clear();
+  in.seekg (start);
+
   string word;
   int version = 0, n_sigs = -1;
   if (!(in >> word >> version) || word != "xrate-emission-tables" || version != 1)

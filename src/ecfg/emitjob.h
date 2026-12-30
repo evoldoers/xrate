@@ -100,9 +100,12 @@ struct ECFG_emission_job
   // envelope subsequence index (Pair); table_length(sig) entries each.
   int table_length (int sig) const;
 
-  // Reads tables in the text format "xrate-emission-tables" (see
-  // webgpu/README.md). Returns false, with a message, if they don't fit the job.
+  // Reads tables, in the text format "xrate-emission-tables" or the binary one
+  // that begins "xrateET" (both in webgpu/README.md; the binary format is
+  // described where it is read). Returns false, with a message, if they don't
+  // fit the job.
   bool read_tables (istream& in, vector<vector<Loge> >& tables, sstring& error) const;
+  bool read_binary_tables (istream& in, vector<vector<Loge> >& tables, sstring& error) const;
 
   // Fills the matrix's emission log-likelihoods from the tables instead of
   // pruning (ECFG_EM_matrix::fill_up), adding the annotation terms, as
