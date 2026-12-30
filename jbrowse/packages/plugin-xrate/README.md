@@ -114,8 +114,16 @@ row name like `X83878.1/168-267` if there is one), set the parameters and
 press Run.
 
 *From alignment track…* takes the region in view, or the one the run is
-restricted to, from a whole-genome alignment (MAF) track of the session. A tree
-is estimated from it, whether or not the track has one.
+restricted to, from a whole-genome alignment (MAF) track of the session. The
+shape of the track's tree comes with it, cut down to the species the region
+holds, and xrate fits the branch lengths to that region; where the track has
+no tree, or none that names these species, a whole tree is estimated. The
+view says which it was.
+
+The alignment field carries that shape as a `#=GF TOPOLOGY` line, with
+`#=GF TOPOLOGY_FROM` naming where it came from. A `#=GF NH` line is a tree
+to run on as it stands; a `#=GF TOPOLOGY` line is a shape to keep whose
+branch lengths xrate fits to this alignment. Either can be edited by hand.
 
 Unaligned FASTA works too: the view offers to align it, and says what
 aligned it and what, if anything, it would not align. The first record is

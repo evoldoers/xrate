@@ -181,10 +181,70 @@ describe('alignments from a whole-genome alignment track', () => {
     expect(note).toMatch(/no tree on the track, so one is estimated/)
   })
 
-  it('does not use the track\u2019s tree, and says so', async () => {
-    const { alignment, note } = await mafAlignment(session({ tree: '(GRCh38:0.1,panTro4:0.1);' }), 'hg38.100way', region, 'hg38')
+  it('takes the shape of the track\u2019s tree, under the names of these rows', async () => {
+    const tree = '((GRCh38:0.1,panTro4:0.12):0.05,(mm10:0.3,rn5:0.28):0.07);'
+    const { alignment, note } = await mafAlignment(session({ tree }), 'hg38.100way', region, 'hg38')
+    // the reference's leaf becomes the row read from the assembly, and the
+    // species keep the names their rows were given
+    expect(alignment.topology).toBe('((chr1/1001-1010:0.1,panTro4:0.12):0.05,(mm10:0.3,rn5:0.28):0.07);')
+    expect(alignment.topologyFrom).toBe('100-way alignment track')
+    // the lengths are a whole-genome fit under another model, so they are not
+    // the tree to run on
     expect(alignment.tree).toBeUndefined()
-    expect(note).toMatch(/the track\u2019s tree is not used; one is estimated from this region/)
+    expect(note).toMatch(/the shape of the track\u2019s tree, with branch lengths fitted to this region/)
+    // the view holds the alignment as Stockholm text, so the shape has to
+    // survive a round trip through it
+    const text = toStockholm(alignment)
+    expect(text).toContain('#=GF TOPOLOGY  ((chr1/1001-1010:0.1,panTro4:0.12):0.05,(mm10:0.3,rn5:0.28):0.07);')
+    // the tag is longer than the names, so it takes one space and does not
+    // widen every row of the file
+    expect(text).toContain('#=GF TOPOLOGY_FROM 100-way alignment track')
+    expect(text).toContain('chr1/1001-1010 ACGTACGTAC')
+    expect(text).not.toContain('#=GF NH')
+    const again = parseAlignment(text)
+    expect(again.topology).toBe(alignment.topology)
+    expect(again.topologyFrom).toBe('100-way alignment track')
+    expect(again.tree).toBeUndefined()
+  })
+
+  it('cuts the tree down to the species the region has', async () => {
+    const tree = '((GRCh38:0.1,panTro4:0.12):0.05,(mm10:0.3,rn5:0.28):0.07);'
+    const { alignment } = await mafAlignment(
+      session({ tree, rows: { ...ROWS, mm10: '----------' } }),
+      'hg38.100way',
+      region,
+      'hg38',
+    )
+    // mm10 is not aligned here, so its leaf goes and rn5 takes its parent's
+    // place, the two branches joining
+    expect(alignment.topology).toBe('((chr1/1001-1010:0.1,panTro4:0.12):0.05,rn5:0.35);')
+  })
+
+  it('names the rows a tree does not have, which is what tells a wrong tree', async () => {
+    // a tree of UCSC's names over a track that uses its own
+    const { alignment, note } = await mafAlignment(
+      session({ tree: '((hg38:0.1,chimp:0.12):0.05,(mouse:0.3,rat:0.28):0.07);' }),
+      'hg38.100way',
+      region,
+      'hg38',
+    )
+    expect(alignment.topology).toBeUndefined()
+    expect(note).toMatch(/the track\u2019s tree does not name GRCh38, panTro4, mm10, rn5, so one is estimated/)
+  })
+
+  it('says a tree it cannot read cannot be read', async () => {
+    // not that it names other species, which is a different thing to fix
+    const { alignment, note } = await mafAlignment(session({ tree: '((GRCh38:0.1,panTro4:0.1);' }), 'hg38.100way', region, 'hg38')
+    expect(alignment.topology).toBeUndefined()
+    expect(note).toMatch(/the track\u2019s tree cannot be read, so one is estimated from this region/)
+  })
+
+  it('still takes the shape when the track does not list the reference', async () => {
+    const tree = '((panTro4:0.12,mm10:0.3):0.05,rn5:0.28);'
+    const { alignment } = await mafAlignment(session({ tree, refSampleId: null }), 'hg38.100way', region, 'hg38')
+    // with no reference species named, the reference row is not in the tree
+    // and xrate roots the fitted tree itself
+    expect(alignment.topology).toBe('((panTro4:0.12,mm10:0.3):0.05,rn5:0.28);')
   })
 
   it('takes a contig and species of any name', async () => {

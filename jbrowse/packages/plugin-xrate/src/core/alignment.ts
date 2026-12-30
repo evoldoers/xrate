@@ -10,8 +10,15 @@ export interface Alignment {
   names: string[]
   // aligned sequences, all of the same length, in the order of names
   rows: string[]
-  // the tree, in Newick format, if there is one
+  // the tree, in Newick format, if there is one. Set, it is used as it
+  // stands: a tree given with an alignment is the tree to run on.
   tree?: string
+  // A tree whose shape is worth keeping and whose branch lengths are not,
+  // because they were fitted elsewhere: to other sequences, under another
+  // model. AnalysisRun.withTree refits them. topologyFrom names where it
+  // came from, for the run's summary.
+  topology?: string
+  topologyFrom?: string
 }
 
 // Where the alignment lies in the genome: one row (the reference) is the
@@ -32,6 +39,13 @@ export function columns(alignment: Alignment) {
 }
 
 // Reads the first alignment in a Stockholm file, or an aligned FASTA file.
+// A topology travels with the alignment through the view's alignment field
+// and the saved session, which hold it as Stockholm text, so it is written
+// there. #=GF NH is the tree to run on; these say "this shape, with the
+// branch lengths refitted", and where the shape came from.
+export const TOPOLOGY = 'TOPOLOGY'
+export const TOPOLOGY_FROM = 'TOPOLOGY_FROM'
+
 export function parseAlignment(text: string): Alignment {
   if (text.trimStart().startsWith('>')) return parseFasta(text)
   const [stockholm] = parseStockholm(text)
@@ -39,7 +53,14 @@ export function parseAlignment(text: string): Alignment {
     throw new Error('No alignment found: expected Stockholm format (# STOCKHOLM 1.0) or aligned FASTA')
   }
   const tree = stockholm.fileAnnotations.get('NH')?.replace(/\s+/g, '')
-  return checked({ names: [...stockholm.rows.keys()], rows: [...stockholm.rows.values()], tree: tree || undefined })
+  const topology = stockholm.fileAnnotations.get(TOPOLOGY)?.replace(/\s+/g, '')
+  const topologyFrom = stockholm.fileAnnotations.get(TOPOLOGY_FROM)?.trim()
+  return checked({
+    names: [...stockholm.rows.keys()],
+    rows: [...stockholm.rows.values()],
+    tree: tree || undefined,
+    ...(tree || !topology ? {} : { topology, ...(topologyFrom ? { topologyFrom } : {}) }),
+  })
 }
 
 export function parseFasta(text: string): Alignment {
@@ -133,10 +154,19 @@ export function treeLabels(tree: string) {
 export function toStockholm(alignment: Alignment, columnAnnotations: Record<string, string> = {}) {
   const tags = Object.keys(columnAnnotations).map((tag) => `#=GC ${tag}`)
   const width = Math.max(...alignment.names.map((name) => name.length), ...tags.map((tag) => tag.length), 7) + 1
+  // the rows line up under the names; a label longer than they are takes one
+  // space instead of widening the file, and a label and its value must never
+  // run together, which would read back as one word
+  const label = (text: string) => (text.length < width ? text.padEnd(width) : `${text} `)
   const lines = ['# STOCKHOLM 1.0']
-  if (alignment.tree) lines.push(`${'#=GF NH'.padEnd(width)}${alignment.tree}`)
-  alignment.names.forEach((name, i) => lines.push(`${name.padEnd(width)}${alignment.rows[i]}`))
-  Object.entries(columnAnnotations).forEach(([tag, text]) => lines.push(`${`#=GC ${tag}`.padEnd(width)}${text}`))
+  if (alignment.tree) lines.push(`${label('#=GF NH')}${alignment.tree}`)
+  // a topology is what there is until a tree is fitted, and nothing after
+  else if (alignment.topology) {
+    lines.push(`${label(`#=GF ${TOPOLOGY}`)}${alignment.topology}`)
+    if (alignment.topologyFrom) lines.push(`${label(`#=GF ${TOPOLOGY_FROM}`)}${alignment.topologyFrom}`)
+  }
+  alignment.names.forEach((name, i) => lines.push(`${label(name)}${alignment.rows[i]}`))
+  Object.entries(columnAnnotations).forEach(([tag, text]) => lines.push(`${label(`#=GC ${tag}`)}${text}`))
   lines.push('//', '')
   return lines.join('\n')
 }

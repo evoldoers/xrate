@@ -62,6 +62,28 @@ describe('fitting branch lengths to a source\u2019s topology', async () => {
     expect(tree).not.toBe(TOPOLOGY)
   })
 
+  it('takes a topology that came with the alignment, without asking a source', async () => {
+    const supplied = '((a:9,c:9):9,(b:9,d:9):9);'
+    runs.length = 0
+    const before = asked
+    const output = await runAnalysis(
+      analysis,
+      { alignment: { ...alignment, topology: supplied, topologyFrom: 'Mammals (MAF) track' }, reference },
+      {},
+      { run },
+    )
+    // the alignment brought its own shape, so no source is asked for one
+    expect(asked).toBe(before)
+    expect(String(runs[0]!.files['alignment.stk'])).toContain(`#=GF NH ${supplied}`)
+    expect(runs[0]!.args).toContain('-obl')
+    expect(runs[0]!.args).not.toContain('-nj')
+    // the lengths are refitted, and the summary says where the shape is from
+    const fitted = /#=GF NH (.*)/.exec(String(runs[1]!.files['alignment.stk']))![1]!
+    expect(fitted).not.toBe(supplied)
+    expect(fitted).toMatch(/^\(\(a:[\d.e-]+,c:[\d.e-]+\):[\d.e-]+,\(b:[\d.e-]+,d:[\d.e-]+\):[\d.e-]+\)/)
+    expect(output.summary.find((x) => x.label === 'Tree')?.value).toBe('Mammals (MAF) track')
+  })
+
   it('says in the summary whose topology it is', () => {
     const item = result.summary.find((x) => x.label === 'Tree')
     expect(item?.value).toBe('Test tree source')

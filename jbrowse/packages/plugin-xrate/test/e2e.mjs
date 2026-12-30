@@ -623,7 +623,7 @@ async function test() {
     const takenNote = page.getByText(/columns from Mammals \(MAF\)|answered|no such|no species|Error/).last()
     await takenNote.waitFor({ timeout: 30000 })
     const mafNote = await takenNote.textContent()
-    check('a region of an alignment track is taken', /^4 rows, \d+ columns from Mammals \(MAF\); 1 duplicated row left out; the track’s tree is not used; one is estimated from this region$/.test(mafNote), mafNote)
+    check('a region of an alignment track is taken', /^4 rows, \d+ columns from Mammals \(MAF\); 1 duplicated row left out; the shape of the track’s tree, with branch lengths fitted to this region$/.test(mafNote), mafNote)
     const mafText = await page.locator('textarea[placeholder^="# STOCKHOLM 1.0 … (with"]').last().inputValue()
     const mafRows = Object.fromEntries([...mafText.matchAll(/^([^#\s]\S*)\s+(\S+)$/gm)].map(([, name, row]) => [name, row.toLowerCase()]))
     const [mafReference, ...mafSpecies] = Object.keys(mafRows)
@@ -643,6 +643,13 @@ async function test() {
       { timeout: 60000 },
     )
     check('an analysis runs on it', true)
+    // the shape of the track's tree reached the run, through the alignment
+    // field, which holds it as a #=GF line of its own
+    const mafTree = await summaryValue('Tree')
+    check('the summary names the track as the tree it fitted',
+          /Mammals \(MAF\) track.*branch lengths are fitted by xrate/.test(mafTree), mafTree)
+    check('the shape of the track\u2019s tree is the one that went in',
+          /#=GF TOPOLOGY\s+\(\(chrT\/\d+-\d+:0\.1,chimp:0\.12\):0\.05,\(mouse:0\.3,rat:0\.28\):0\.07\);/.test(mafText), mafText)
 
     check('no uncaught errors in the page', errors.length === 0, errors.join(' | '))
   } catch (err) {

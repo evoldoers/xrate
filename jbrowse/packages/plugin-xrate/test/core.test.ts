@@ -31,6 +31,33 @@ c  AC-UUACGU
 //
 `
 
+describe('a topology in Stockholm', () => {
+  it('writes and reads back the shape and where it came from', () => {
+    const alignment = {
+      names: ['a', 'b'],
+      rows: ['ACGT', 'ACGA'],
+      topology: '(a:0.1,b:0.2);',
+      topologyFrom: 'Mammals (MAF) track',
+    }
+    const again = parseAlignment(toStockholm(alignment))
+    expect(again.topology).toBe('(a:0.1,b:0.2);')
+    expect(again.topologyFrom).toBe('Mammals (MAF) track')
+  })
+
+  it('writes the tree instead once there is one, the shape having served', () => {
+    const text = toStockholm({ names: ['a', 'b'], rows: ['ACGT', 'ACGA'], tree: '(a:0.11,b:0.22);', topology: '(a:0.1,b:0.2);' })
+    expect(text).toContain('#=GF NH')
+    expect(text).not.toContain('TOPOLOGY')
+    // a tree given with an alignment is the tree to run on
+    expect(parseAlignment(text).tree).toBe('(a:0.11,b:0.22);')
+    expect(parseAlignment(text).topology).toBeUndefined()
+  })
+
+  it('leaves a plain alignment plain', () => {
+    expect(toStockholm({ names: ['a', 'b'], rows: ['ACGT', 'ACGA' ] })).not.toContain('#=GF')
+  })
+})
+
 describe('alignments', () => {
   it('reads Stockholm, with its tree', () => {
     const alignment = parseAlignment(stockholm)

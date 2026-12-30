@@ -218,10 +218,10 @@ project on its own clock, and nothing that has to ship depends on it.
 In order of value for the effort:
 
 1. **Files** (as today), plus **MAF tracks**: a region of a MAF,
-   BigMaf or TAF track through `MafGetSequences`.
-   Whole-genome alignments (UCSC's, Cactus) then work with every analysis,
-   with no aligning in the browser. Built; see [Whole-genome alignment
-   tracks](#whole-genome-alignment-tracks).
+   BigMaf or TAF track through `MafGetSequences`, with the shape of the
+   track's tree. Whole-genome alignments (UCSC's, Cactus) then work with
+   every analysis, with no aligning in the browser. Built; see [Whole-genome
+   alignment tracks](#whole-genome-alignment-tracks).
 2. **A protein aligner of our own, codons threaded back.** There is no
    aligner anywhere in the JBrowse ecosystem to repurpose: JBrowse reads and
    draws alignments, and does not compute them. In `react-msaview` 13.5.0
@@ -403,21 +403,47 @@ Stockholm and a tree can carry: whitespace, Newick punctuation and `#` become `_
 name shaped like coordinates gets a `_` so it is not read as a reference
 position.
 
-The track's tree is not used yet, and the summary says so: a tree is estimated
-from the region, as for an alignment that comes without one. The track's tree
-is of the whole alignment, so using it means fitting it to the species a region
-has.
+The track's tree is of the whole alignment, so it is cut down to the rows of
+the region (`core/newick.ts`): the leaves that are not here are dropped, every
+node left with one child is taken out with its branch joined to its child's,
+and the leaves are renamed to the names the rows were given, the reference's
+among them. What survives is a *topology*, not a tree: the branch lengths
+were fitted to the whole alignment under another model, so xrate refits them
+to this region under the analysis's own, which is the same bargain as
+[FastTree's](#trees) and worth the same. Where the tree cannot be read, or
+does not name these species, or keeps fewer than two of them, one is estimated
+instead and the summary says which of those it was — a tree of UCSC's names
+over a track that uses its own is a configuration to fix, not a region to
+shrug at.
 
 #### Trees
 
 Every analysis needs a tree, and `core/run.ts` estimates one when the
-alignment has none. `core/treeSource.ts` is the extension point: a source
-offers a **topology** for an alignment, and declines the ones it cannot
-improve on. xrate then fits the branch lengths (`-obl`).
+alignment has none. A tree given *with* an alignment, in its `#=GF NH` line,
+is the tree to run on and is used as it stands. Anything else is a
+**topology**: a shape worth keeping whose branch lengths are not, because
+they were fitted elsewhere, to other sequences, under another model. xrate
+refits those (`-obl`).
 
-The branch lengths are the point of that split. A source's own come from its
-own model, not from the grammar the analysis is about to run, and using them
-as they stand is worse than doing nothing. On `data/xrate/Purine.stock` (37
+A topology reaches `withTree` two ways. It can come with the alignment, as
+`Alignment.topology`, which is how a MAF track's own tree arrives. Otherwise
+`core/treeSource.ts` is the extension point: a source offers one for an
+alignment, and declines the ones it cannot improve on.
+
+A topology that comes with an alignment has to travel as far as the
+alignment does, and the view holds alignments as Stockholm text — in its
+alignment field, and in the session that field is saved to. So `toStockholm`
+writes one as `#=GF TOPOLOGY`, with `#=GF TOPOLOGY_FROM` for where it came
+from, and `parseAlignment` reads them back. `#=GF NH` is still the tree to
+run on, and once one is fitted it is what gets written: a topology is what
+there is until then, and nothing after. (The end-to-end test is what showed
+this was needed. A topology held only in memory is lost the moment the
+alignment is written into the field, which every source writes it through,
+and no unit test of a source alone can see that.)
+
+The branch lengths are the point of that split. A topology's own come from
+whatever fitted it, not from the grammar the analysis is about to run, and
+using them as they stand is worse than doing nothing. On `data/xrate/Purine.stock` (37
 sequences, 104 columns), scored with `grammars/rev.eg`:
 
 | Tree | Inside score |
@@ -427,8 +453,8 @@ sequences, 104 columns), scored with `grammars/rev.eg`:
 | FastTree topology and FastTree branch lengths | −7546.03 bits |
 
 So the topology is worth 376.6 bits here, and it is only collected if the
-lengths are refitted. The run summary names the source and says that the
-lengths are xrate's.
+lengths are refitted. The run summary names where the shape came from and
+says that the lengths are xrate's.
 
 **FastTree** (`tree/fastTreeSource.ts`, `third_party/fasttree/`) is
 FastTree 2.2.1 as one self-contained C file, built to WebAssembly by `make

@@ -191,12 +191,16 @@ export class AnalysisRun {
    */
   async withTree(alignment: Alignment): Promise<Alignment> {
     if (alignment.tree) return alignment
-    const source = await treeSourceFor({ alignment, signal: this.context.signal })
-    let topology: string | undefined
+    // a topology that came with the alignment, such as the tree of the track
+    // it was taken from, is already the shape to fit; a source is asked only
+    // when there is none
+    let topology = alignment.topology
+    let from = topology ? alignment.topologyFrom : undefined
+    const source = topology ? undefined : await treeSourceFor({ alignment, signal: this.context.signal })
     if (source) {
       try {
         topology = await source.tree({ alignment, signal: this.context.signal })
-        this.treeSourceName = source.name
+        from = source.name
       } catch (error) {
         // a source that fails is reported and then left out of it: a tree from
         // xrate is better than no analysis
@@ -205,6 +209,7 @@ export class AnalysisRun {
         )
       }
     }
+    if (topology) this.treeSourceName = from
     this.expect(1)
     const output = await this.xrate({
       // the topology goes in on the alignment, as a tree xrate is to refit
@@ -212,7 +217,7 @@ export class AnalysisRun {
       grammar: jukesCantor,
       grammarName: 'jukescantor.eg',
       args: [...(topology ? [] : ['-nj']), '-obl', '-noa'],
-      label: topology ? `Fit branch lengths to the ${source!.name} tree` : 'Estimate the tree',
+      label: topology ? `Fit branch lengths to the ${from ?? 'supplied'} tree` : 'Estimate the tree',
     })
     if (!output.tree) throw new Error('xrate did not estimate a tree')
     this.estimatedTree = output.tree

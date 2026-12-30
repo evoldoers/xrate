@@ -9,6 +9,8 @@
 
 import { getSnapshot, isStateTreeNode } from '@jbrowse/mobx-state-tree'
 
+import { leavesPresent, pruneTree } from '../core/newick'
+
 import type { Alignment } from '../core/alignment'
 import type { ReferenceMapping } from '../core/annotations'
 import type { GenomeRegion } from '../core/run'
@@ -177,13 +179,19 @@ export async function mafAlignment(
   // one case throughout: the track's rows arrive lowercased, and a reference
   // is often soft-masked, which xrate has no notion of
   const kept = [referenceSequence.toUpperCase()]
+  // the tree names its leaves by species, and a row is named by the label the
+  // track shows; the reference's leaf is the row read from the assembly
+  const leaves = new Map<string, string>()
+  if (referenceSpecies !== undefined) leaves.set(referenceSpecies, names[0]!)
   for (const [i, sample] of samples.entries()) {
     const row = String(rows[i] ?? '').toUpperCase()
     if (!/[^-.\s]/.test(row)) {
       absent.push(sample.label || sample.name)
       continue
     }
-    names.push(stockholmName(sample.label || sample.name, taken))
+    const name = stockholmName(sample.label || sample.name, taken)
+    leaves.set(sample.name, name)
+    names.push(name)
     kept.push(row)
   }
   if (kept.length < 2) throw new Error(`no species of "${conf.name || trackId}" is aligned in that region`)
@@ -195,10 +203,33 @@ export async function mafAlignment(
     rows: kept.map((row) => row.padEnd(width, '-')),
   }
 
-  const notes = [`${names.length} rows, ${width} columns from ${conf.name || trackId}`]
+  // The track's tree is of every species it holds, so it is cut down to the
+  // rows of this region. Its shape is what is worth having: the branch
+  // lengths were fitted to the whole alignment under another model, so xrate
+  // refits them to this region under the analysis's own.
+  const trackName = conf.name || trackId
+  const topology = tree ? pruneTree(tree, leaves) : undefined
+  if (topology) {
+    alignment.topology = topology
+    alignment.topologyFrom = `${trackName} track`
+  }
+
+  const notes = [`${names.length} rows, ${width} columns from ${trackName}`]
   if (absent.length) notes.push(`not in this region: ${absent.join(', ')}`)
   if (copies) notes.push(`${copies} duplicated ${copies === 1 ? 'row' : 'rows'} left out`)
-  notes.push(tree ? 'the track\u2019s tree is not used; one is estimated from this region' : 'no tree on the track, so one is estimated')
+  if (topology) notes.push('the shape of the track\u2019s tree, with branch lengths fitted to this region')
+  else if (tree) {
+    // naming them is what tells a configuration problem, such as a tree of
+    // UCSC's names over a track of its own, from a region that simply has
+    // fewer species in it than the tree
+    const { readable, missing } = leavesPresent(tree, [...leaves.keys()])
+    const why = !readable
+      ? 'cannot be read'
+      : missing.length
+        ? `does not name ${missing.join(', ')}`
+        : 'leaves fewer than two of these rows'
+    notes.push(`the track\u2019s tree ${why}, so one is estimated from this region`)
+  } else notes.push('no tree on the track, so one is estimated')
   // the contig as the genome names it, which the row's name need not be
   const reference = { row: names[0]!, refName: region.refName, start: region.start + 1, reverse: false }
   return { alignment, reference, note: notes.join('; ') }
