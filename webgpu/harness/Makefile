@@ -19,7 +19,9 @@ OPTFLAGS ?= -O3 -ffast-math -fno-finite-math-only
 EXE      := $(TOP)/build/release/xrate-emitjob
 endif
 
-CPPFLAGS += -I$(TOP)/src -I$(TOP)/third_party/chibi-scheme/include \
+# -I$(TOP)/third_party is what keeps the vendored "newmat/..." and
+# "randlib/..." includes resolving, as it does in the main Makefile
+CPPFLAGS += -I$(TOP)/src -I$(TOP)/third_party -I$(TOP)/third_party/chibi-scheme/include \
             -DSEXP_USE_DL=0 -DSEXP_USE_MODULES=0 -DSEXP_USE_GREEN_THREADS=0
 CXXFLAGS += -std=c++17 $(OPTFLAGS) -Wall
 LIBXRATE := $(TOP)/build/$(VARIANT)/libxrate.a

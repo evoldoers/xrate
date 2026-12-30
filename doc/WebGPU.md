@@ -9,14 +9,16 @@ itself does not use it yet: the C++ hook is proposed in
 
 ## Summary
 
-- **Where the time goes.** For an annotation run, xrate prunes once per
-  (subsequence, emitting state) pair. With XDecoder on 8 sequences, 200
-  columns and `-l 60`, that is 336,177 prunings, 57% of the run's
-  instructions, for 95,781 distinct values. Single-column states don't
-  depend on the subsequence's other end, and states with the same chain and
-  column layout (e.g. XDecoder's `F` and `Fi`) have the same emissions. Pair
-  states (base pairs) do need one pruning per (i, j) in the envelope, and
-  they dominate: 92,781 of the 95,781.
+- **Where the time goes.** xrate prunes once per distinct emission, not
+  once per (subsequence, emitting state) pair: `ECFG_emit_loglike_table`
+  stores a left or right signature's value once per column and shares the
+  entries of states with the same signature, so XDecoder's 53 states need 24
+  signatures, 15 by column and 9 by subsequence. What is left is dominated
+  by the pair signatures, which do need one pruning per (i, j) in the
+  envelope. Emissions are then a minority of an annotation run: measured at
+  20% on 8 sequences and 32% on 37, over 1,000 columns at `-l 120` (see
+  [Measurements](#measurements)). A GPU can only take that part away, so
+  its ceiling on those two cases is 1.26× and 1.47×.
 - **What to build.** Put emissions behind a small interface. xrate describes
   the work as an *emission job*: leaf vectors, tree, per-branch transition
   matrices, and one *signature* per distinct kind of emission. An engine
@@ -517,13 +519,30 @@ All of the following run here, without a GPU:
 
 ## Measurements
 
-All native, on this machine (4 cores, no GPU), XDecoder on 8 sequences
-(15 nodes), unless stated otherwise.
+All native, on this machine (4 cores, no GPU), XDecoder, unless stated
+otherwise. The 8-row case is 15 nodes.
+
+**How much is left for a GPU to take.** XDecoder at `-l 120` over 1,000
+columns, timing the whole run against the emissions alone. The emission
+figures are `webgpu/harness/xrate-emitjob -timefp`, which prunes every entry
+of the envelope with `Fast_prune`; forcing the same run into log space
+(`-log NO_FAST_PRUNE`) costs the whole run +32.5 s at 37 rows, against the
+harness's +21.9 s for that set, so the run does compute them.
+
+| | 8 rows | 37 rows |
+| --- | --- | --- |
+| Whole annotation run | 18.2 s | 88.3 s |
+| Emissions in it (1.02M, 1.04M) | 3.7 s | 28.0 s |
+| Emissions' share | 20% | 32% |
+| Per emission | 3.6 µs | 27.0 µs |
+| Ceiling if emissions cost nothing | 1.26× | 1.47× |
+
+The emission share rises with the number of rows, because pruning costs more
+per emission while the DP's cost per (subsequence, state) does not, and the
+envelope holds the same subsequences either way.
 
 | | 200 cols, `-l 60` | 2,000 cols, `-l 120` |
 | --- | --- | --- |
-| xrate now (log-space emissions) | 4.9 s | 156 s (4,000 cols: 461 s) |
-| xrate with the three DP fixes (CPU emissions) | — | 98 s, same output |
 | phase 1: parse, write job | 1.4 s | 1.7 s |
 | emissions, JS oracle (f64, one thread) | 3.7 s | 87 s |
 | emissions, WebGPU on SwiftShader (CPU, 4 threads) | 3.7 s | 31 s |
@@ -553,7 +572,7 @@ so assume 5–10% of peak:
 | --- | --- |
 | Discrete GPU (10–40 TFLOPS f32) | 0.02–0.15 s |
 | Integrated laptop GPU (1–4 TFLOPS) | 0.2–1.5 s |
-| For comparison: xrate's CPU emissions now (2 × 10.8M × 15.7 µs, plus the left states) | about 6 minutes |
+| For comparison: xrate's CPU emissions in log space (10.8M × 15.7 µs, plus the left states) | about 3 minutes |
 | For comparison: per-signature CPU emissions with `-fp` | about 1.6 minutes |
 
 **The DP after emissions.** Phase 2 at 2,000 columns spent its 79 s in
@@ -619,24 +638,31 @@ matrices as floats, would roughly halve that. That is separate work.
 
 ## Milestones
 
-0. **CPU emissions per signature** (in ecfgdp, independent of the GPU).
-   Compute each left or right signature once per column and each pair
-   signature once per subsequence, in probability space with rescaling, and
-   copy the results in with `use_tables`. Fix the unattached-row bug. That
-   is 3.5× fewer prunings on XDecoder, each about 1.8× cheaper, in every
-   build.
-1. **DP fixes**: the three above (patch tested; `make test` passes).
-2. **Two-phase transport in the web runner**: the `-emission-job` /
+In place, and the reason the GPU's remaining share is what it is:
+
+- **CPU emissions per signature**, in `ECFG_emit_loglike_table`
+  (`src/ecfg/ecfgdp.h`), with probability-space pruning and rescaling the
+  default (`-fp`; `-lp` selects log space, for reproducing earlier results).
+- **The three DP fixes** above, in `ECFG_envelope::get_bif_outl` and
+  `get_bif_outr`, `ECFG_outside_matrix::fill_cell` and
+  `ECFG_scores::make_wiggle`.
+
+What a GPU would still need:
+
+1. **Two-phase transport in the web runner**: the `-emission-job` /
    `-emission-tables` patch, a binary table format, the GPU worker, feature
    detection and the CPU fallback. Annotation only.
-3. **JSPI build variant** with the in-process hook (heap views, no JSON),
+2. **JSPI build variant** with the in-process hook (heap views, no JSON),
    which also serves training's E-step.
-4. **Measure on real GPUs** (at least one discrete and one integrated) and
+3. **Measure on real GPUs** (at least one discrete and one integrated) and
    tune: items per workgroup, ordering items for cache locality, chunking
    very large jobs, streaming the readback, perhaps subgroups.
-5. *(Optional)* GPU `fill_down` for training, following subby's
+4. *(Optional)* GPU `fill_down` for training, following subby's
    eigensubstitution counts; native GPU through Dawn or wgpu-native using
    the same WGSL.
+
+Against that, the DP is now about two thirds of an annotation run, and
+nothing here touches it.
 
 ## Open questions
 
@@ -645,8 +671,5 @@ matrices as floats, would roughly halve that. That is separate work.
 - Precision policy. GPU f32 emissions are closer to the exact values than
   xrate's default log space, but they can break CYK ties differently from
   `-fp`. Should results say which engine produced them?
-- Should annotation switch its default to probability-space emissions
-  (with rescaling)? They are faster and exact, and would make CPU and GPU
-  results agree.
 - Should the unattached-row bug and XDecoder's pgroup normalization be
   fixed now? Both change existing outputs.
