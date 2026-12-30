@@ -104,9 +104,9 @@ export function prepareJob (json) {
 // `work` is what decides whether a job is worth a GPU (web/xrate-emissions.js).
 // Pruning one emission costs about a fixed amount plus a term per node per
 // chain state: measured natively over the same 1,000-column alignment, the
-// per-node cost of a Fast_prune emission is 0.099 us for a 4-state chain
-// (-p rev) and 1.61 us for a 64-state one (-p codon), so the cost tracks
-// nodes * states and not nodes * states^2.
+// per-node cost of a Fast_prune emission is 0.10-0.14 us for a 4-state chain
+// (-p rev) and 1.6-1.7 us for a 64-state one (-p codon), so the cost tracks
+// nodes * states and not nodes * states^2 (doc/WebGPU.md).
 export function jobWork (job) {
   const N = job.columns;
   let emissions = 0, weighted = 0;

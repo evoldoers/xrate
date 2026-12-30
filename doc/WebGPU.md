@@ -542,8 +542,10 @@ All of the following run here, without a GPU:
     route itself loses nothing.
   - XDecoder over Purine (104 columns, 37 sequences): the same `#=GC RdFrame`,
     `SS_cons` and `SubRate` with f64 and with f32 tables. Its wiggle values
-    differ by up to 7e-4, the worst of them on a posterior of 1.0022 — this is
-    the grammar's unnormalized pgroups (below), not the route.
+    differ by up to 7e-4, which is one unit in the last place: a posterior is
+    the exponential of a sum of xrate's integer scores, and one of those is
+    0.001 bits, or 6.9e-4 nats, so no engine reproduces a posterior near 1
+    more closely than that.
   - XDecoder over the gap-stress alignment `test/data/gappy.stk`: f64 gives
     the same annotation; f32 reads a different frame in 2 of 36 columns, which
     is the tie described under [Precision](#precision).
@@ -727,18 +729,19 @@ in the log saying how big the job was.
 The size that matters is **emissions × tree nodes × the states of each
 emission's chain**, not emissions × tree nodes. Pruning one emission costs
 about a fixed amount plus a term per node per chain state; over the same
-1,000-column alignment and tree, `Fast_prune` costs
+1,000-column alignment and tree, `Fast_prune` costs about
 
 | chain | states | 15 nodes | 73 nodes | per node |
 |---|---|---|---|---|
-| `-p rev` | 4 | 2.98 µs | 8.70 µs | 0.099 µs |
-| `-p dinuc` | 16 | 10.93 µs | | |
-| `-p codon` | 64 | 23.81 µs | 117.41 µs | 1.61 µs |
+| `-p rev` | 4 | 2–3 µs | 9–10 µs | 0.10–0.14 µs |
+| `-p dinuc` | 16 | 11 µs | | |
+| `-p codon` | 64 | 15–24 µs | 116–117 µs | 1.6–1.7 µs |
 
-so the marginal cost tracks nodes × states (16× the states, 16.4× the slope),
-not nodes × states². Weighted that way, the measure predicts the pruning it
-would replace to within about a factor of two over four grammars, 4 to 64
-states and 7 to 73 nodes:
+(the ranges are repeated runs on this machine, which vary by about a fifth),
+so 16× the states multiplies the per-node cost by 12 to 16: the marginal cost
+tracks nodes × states, not nodes × states². Weighted that way, the measure
+predicts the pruning it would replace to within about a factor of two over
+four grammars, 4 to 64 states and 7 to 73 nodes:
 
 | job | work | pruning | s per 1M of work |
 |---|---|---|---|
@@ -767,10 +770,8 @@ goes to the GPU and a window of a few hundred columns does not.
   1.000431 and the null-model groups to about 1.0003–1.0005. With `-fp`,
   each emission that comes out slightly positive gets a "positive emit
   log-likelihood" warning: 23,565 of them for 200 columns at `-l 60`. Its
-  wiggle posteriors come out above 1 (1.0022 at 104 columns of Purine), and
-  two emission engines that agree to 1e-9 then disagree in the fourth decimal
-  of a posterior. Normalizing the grammar would change its published
-  output.
+  wiggle posteriors come out above 1 (1.0022 at 104 columns of Purine).
+  Normalizing the grammar would change its published output.
 
 ## Milestones
 
@@ -811,7 +812,9 @@ What is left for the CPU after that is the DP itself, a couple of seconds at
 - Precision policy. GPU f32 emissions are closer to the exact values than
   xrate's default log space, but they can break CYK ties differently from
   `-fp`: on the gap-stress alignment XDecoder reads a different frame in 2 of
-  36 columns, though on Purine's 104 columns every annotation row agrees.
-  Should results say which engine produced them?
+  36 columns, though on Purine's 104 columns every annotation row agrees. The
+  scores of the two parses agree there to within a unit of the last place, so
+  `chain.mjs` judges a near-tie by the scores and the posteriors rather than
+  by the rows. Should results say which engine produced them?
 - Should XDecoder's pgroups be normalized? It would change its published
   output, and until then its wiggle posteriors exceed 1.
