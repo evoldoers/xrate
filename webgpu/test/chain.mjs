@@ -3,7 +3,9 @@
 // them, and xrate reads the binary tables back in place of pruning. The
 // annotation must come out exactly as a run that prunes for itself.
 //
-//   make web && node webgpu/test/chain.mjs [GRAMMAR ALIGNMENT]
+//   make web && node webgpu/test/chain.mjs [GRAMMAR ALIGNMENT [XRATE ARGS...]]
+//
+// e.g. node webgpu/test/chain.mjs grammars/XDecoder.eg data/xrate/Purine.stock -l 104
 //
 // It serves build/web/, which holds the WebAssembly program, xrate-runner.js,
 // xrate-emissions.js and the engine in emissions/. The kernels here run on
@@ -29,7 +31,12 @@ async function loadPlaywright () {
   throw new Error ('Playwright is not installed (npm install -g playwright && npx playwright install chromium)');
 }
 
-const [grammarFile = 'grammars/pfold.eg', alignmentFile = 'webgpu/test/data/gappy.stk'] = process.argv.slice (2);
+// GRAMMAR and ALIGNMENT, then any further arguments for xrate itself
+const argv = process.argv.slice (2);
+const first = argv.findIndex ((a) => a.startsWith ('-'));
+const [grammarFile = 'grammars/pfold.eg', alignmentFile = 'webgpu/test/data/gappy.stk'] =
+  first < 0 ? argv : argv.slice (0, first);
+const extra = first < 0 ? [] : argv.slice (first);
 for (const file of ['xrate-web.mjs', 'xrate-web.wasm', 'xrate-runner.js', 'xrate-emissions.js', 'emissions/gpu.js'])
   if (!existsSync (join (webDir, file)))
     throw new Error (`build/web/${file} is missing: run 'make web' first`);
@@ -38,7 +45,7 @@ const files = {
   'alignment.stk': readFileSync (join (repo, alignmentFile), 'utf8'),
   'grammar.eg': readFileSync (join (repo, grammarFile), 'utf8'),
 };
-const args = ['-g', 'grammar.eg', 'alignment.stk'];
+const args = ['-g', 'grammar.eg', ...extra, 'alignment.stk'];
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>xrate emission route</title></head>
 <body><script type="module">
@@ -48,17 +55,28 @@ import { EmissionGPU } from '/emissions/gpu.js';
 import { emissionTables, packTables } from '/emissions/tables.js';
 window.go = async (files, args) => {
   const runner = new XrateRunner ({ moduleUrl: '/xrate-web.mjs', wasmUrl: '/xrate-web.wasm' });
+  await runner.init ();
+  const t0 = performance.now ();
   const pruned = await runner.run ({ args, files });
+  const prunedMs = performance.now () - t0;
   const device = await EmissionGPU.create (navigator.gpu);
+  let kernelMs = 0, emissions = 0;
   const engine = { device: 'the kernels', tables: async (text) => {
     const job = prepareJob (text);
-    return packTables (job, emissionTables (job, await device.compute (job)), 4);
+    const t = performance.now ();
+    const results = await device.compute (job);
+    kernelMs += performance.now () - t;
+    for (const r of Object.values (results)) emissions += (r.values || r).length;
+    return packTables (job, emissionTables (job, results), 4);
   } };
   const log = [];
+  const t1 = performance.now ();
   const computed = await runner.runWithEngine ({ args, files, onStderr: (line) => log.push (line) }, engine);
+  const computedMs = performance.now () - t1;
   const gc = (r) => r.stdout.split ('\\n').filter ((line) => line.startsWith ('#=GC'));
   return { adapter: device.adapterInfo, exit: [pruned.exitCode, computed.exitCode],
-           pruned: gc (pruned), computed: gc (computed), log };
+           pruned: gc (pruned), computed: gc (computed), log,
+           prunedMs, computedMs, kernelMs, emissions };
 };
 </script></body></html>`;
 
@@ -81,9 +99,13 @@ await page.goto ('http://localhost/');
 const result = await page.evaluate (([f, a]) => window.go (f, a), [files, args]);
 await browser.close ();
 
-const { adapter, exit, pruned, computed, log } = result;
+const { adapter, exit, pruned, computed, log, prunedMs, computedMs, kernelMs, emissions } = result;
 const name = [adapter.vendor, adapter.architecture, adapter.device, adapter.description].filter (Boolean).join (' ');
 console.log (`adapter: ${name || 'unnamed'}${adapter.isFallbackAdapter ? ' (fallback)' : ''}`);
+const secs = (ms) => `${(ms / 1000).toFixed (2)} s`;
+console.log (`pruning on the CPU: ${secs (prunedMs)}`);
+console.log (`the route in all:   ${secs (computedMs)} (${secs (kernelMs)} of it in the kernels, `
+             + `${emissions} emissions at ${(kernelMs * 1000 / Math.max (1, emissions)).toFixed (1)} us each)`);
 if (process.env.VERBOSE) for (const line of log) console.log (`  ${line}`);
 const fail = (why) => { console.log (`FAIL: ${why}`); process.exit (1); };
 if (exit.some ((code) => code !== 0)) fail (`xrate exited with ${exit.join (' and ')}`);
@@ -94,3 +116,6 @@ for (let i = 0; i < Math.max (pruned.length, computed.length); ++i)
   if (pruned[i] !== computed[i])
     fail (`the annotation differs\n  pruned:   ${pruned[i]}\n  computed: ${computed[i]}`);
 console.log (`${computed.length} annotation row(s) over ${grammarFile}: the kernels annotate as pruning does`);
+if (prunedMs < 2000)
+  console.log ('(too short to time: try a larger grammar, alignment or band, e.g. '
+               + 'grammars/XDecoder.eg data/xrate/Purine.stock -l 104)');
