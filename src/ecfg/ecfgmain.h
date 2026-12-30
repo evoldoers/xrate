@@ -62,6 +62,7 @@ struct ECFG_main
   bool use_fast_prune;
   sstring emission_job_filename;     // if nonempty, write the emission job here and skip the DP
   sstring emission_tables_filename;  // if nonempty, read emission log-likelihoods from here instead of pruning
+  bool use_js_emissions;             // ask the JavaScript host for them, in process (WebAssembly with JSPI)
   bool stream_outside;
   bool checkpoint_inside;
   bool checkpoint_cyk;

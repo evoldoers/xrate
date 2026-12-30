@@ -29,13 +29,12 @@ itself does not use it yet: the C++ hook is proposed in
   written for xrate and kept in this repository. Recommendation: **vendor it
   in dart; don't depend on subby.** subby is the reference for the method,
   not for the code (see [Options](#options)).
-- **Prototype.** The job and the table hook are in C++
-  (`src/ecfg/emitjob.{h,cc}`, committed). There is a double-precision
-  JavaScript oracle and a WebGPU engine that runs in Node.js and in
-  browsers, on the main thread or in a Worker. A `-emission-job` /
-  `-emission-tables` patch for `ecfgmain.cc` is tested but not committed. A
-  JSPI demonstration shows C++ compiled with `-fwasm-exceptions` waiting on
-  the WebGPU engine.
+- **In place.** The job, the tables and the in-process hook are in C++
+  (`src/ecfg/emitjob.{h,cc}`, `ECFG_main::prepare_emissions`), reached by
+  `--emission-job`, `--emission-tables` and `--js-emissions`. There is a
+  double-precision JavaScript oracle and a WebGPU engine that runs in
+  Node.js and in browsers, on the main thread or in a Worker, and the web
+  front end and the JBrowse plugin ask for it on every annotation run.
 - **Correctness.**
   - The oracle matches xrate's probability-space emissions to 1.7e-13 on 27
     test grammars and alignments.
@@ -400,20 +399,29 @@ WebGPU is asynchronous. xrate's C++ is synchronous and runs inside
 
    Tested end to end natively and through the WebAssembly build (see
    [Testing](#testing)).
-2. **JSPI (JavaScript Promise Integration). Recommended next.** Build
-   with `-sJSPI`, and C++ can `await` a JavaScript promise through
-   `EM_ASYNC_JS`. `webgpu/jspi/` shows it working with `-fwasm-exceptions`,
-   xrate's exception model:
-   - In Chromium it waits for the real WebGPU engine to compute XDecoder's
-     7,896 emissions, resumes, and throws and catches a C++ exception after
-     resuming.
-   - It also runs in Node.js 24. Node.js 22 has only the older JSPI API and
-     fails.
-
-   `callMain` then returns a promise, so `XrateRunner` would await it. JSPI
-   is not in every browser yet. Build it as a second variant
-   (`xrate-web-jspi.mjs`) and choose at run time with
-   `typeof WebAssembly.Suspending === 'function' && navigator.gpu`.
+2. **JSPI (JavaScript Promise Integration), in process. In place.** Built
+   with `-sJSPI`, xrate's `main` can `await` a JavaScript promise through
+   `EM_ASYNC_JS`, which is compatible with `-fwasm-exceptions`, xrate's
+   exception model. `--js-emissions` hands the job to
+   `Module.xrateEmissions(json, count)` and waits for one f64 per value,
+   straight into the heap (`ECFG_emission_job::compute_in_js`). One parse,
+   one envelope, no files.
+   - `make wasm-jspi` builds `bin/xrate-web-jspi.{mjs,wasm}`. It is a build
+     variant of its own, since every object needs `-DXRATE_JSPI`, and it
+     comes out 0.2% larger than the plain build.
+   - `XrateRunner` loads it in place of the plain build when
+     `WebAssembly.Suspending` is a function and there is an engine worth
+     waiting for, and awaits `callMain`, which then returns a promise. No
+     other browser downloads it.
+   - Each matrix asks for itself, so a run over several alignments is served
+     too, which the two-phase route refuses.
+   - A host with no `Module.xrateEmissions`, and every build without JSPI,
+     prunes for itself and says so. So the plain build and the two-phase
+     route stay the fallback, and `--js-emissions` is safe to pass anywhere.
+   - It serves annotation. Training would need the same hook where
+     branch-length EM and the M-step build their own matrices.
+   - JSPI needs Chromium 137 or later. Node.js 24 has it; Node.js 22 has
+     only the older API, so `webgpu/test/jspi.mjs` drives Chromium.
 3. **Asyncify. Possible fallback for browsers without JSPI.** Emscripten
    warns that Asyncify "is not compatible with `-fwasm-exceptions`", and
    that code mixing the two may not compile. Even so, the harness (all of
@@ -546,7 +554,16 @@ All of the following run here, without a GPU:
   `test/emissions.test.ts`): `runWithEngine` over the WebAssembly build with
   the oracle as its engine, and the three ways it falls back — no GPU, an
   engine that throws, and a run `--emission-job` will not take.
-- **JSPI** (`webgpu/jspi/run.mjs`): Node.js 24 and Chromium.
+- **The in-process route in a browser** (`node webgpu/test/jspi.mjs`, after
+  `make wasm-jspi` and `make web`): the JSPI build suspends, the host answers
+  from the oracle, and the run resumes. Pfold over the gap-stress alignment
+  and XDecoder over Purine's 104 columns both annotate exactly as pruning
+  does; a run over two alignments asks the host twice and agrees too; and a
+  host with no engine prunes for itself. It takes xrate's own arguments, so
+  any grammar and alignment can be checked:
+  `node webgpu/test/jspi.mjs grammars/XDecoder.eg data/xrate/Purine.stock -l 104`.
+- **JSPI on its own** (`webgpu/jspi/run.mjs`): the mechanism without xrate,
+  in Node.js 24 and Chromium.
 - **CI.** Playwright's Chromium includes SwiftShader, so `browser.mjs` can
   run in CI. The jobs and references could be stored as golden files,
   subby-style, so that CI needs no native xrate build. All 27 cases come to
@@ -675,8 +692,24 @@ would reach, because the route pays for a second parse, a 5.6 MB job and a
 one value per column or subsequence, whatever the number of rows), the job is
 larger, and the ceiling is about 14×.
 
-This is the case for the in-process hook: it removes the second parse and the
-files, leaving the GPU's own time against the DP's 2.7 s.
+The in-process route removes the second parse, the second envelope and both
+files, and pays instead for serialising the job inside wasm. What that is
+worth, in Chromium with a host that answers at once, so that only the route
+itself is timed (`--enable-unsafe-swiftshader`, so these are slow figures):
+
+| XDecoder over | pruned | in process | two phases |
+|---|---|---|---|
+| Purine, 104 columns, 37 rows | 1.1 s | 1.1–1.5 s | 1.8–1.9 s |
+| 1,000 columns, 37 rows, `-l 120` | 37–46 s | 6.1–7.6 s | 6.1–7.9 s |
+
+The saving is a fixed cost — one parse of the grammar, one envelope, and the
+two files — of about 0.7 s for XDecoder here. On a window of 1,000 columns
+the banded DP dwarfs it and the two transports cost the same to within the
+noise; on a small window it is the difference between a route that costs
+about what pruning costs and one that costs twice as much before its engine
+starts. What the in-process route is really for is everything else in the
+list above: no files, several alignments in one run, and somewhere to put
+training's emissions later.
 
 ## xrate issues found along the way
 
@@ -710,16 +743,17 @@ In place, and the reason the GPU's remaining share is what it is:
   annotation run and keeps the CPU path for training and for a thread with no
   GPU to use. Annotation only.
 - **The binary table format**, which both ends read and write.
+- **The in-process route** (`--js-emissions`, `compute_in_js`, the
+  `make wasm-jspi` variant, and the runner's choice between the two builds),
+  which needs no files and parses the grammar once. Annotation only.
 
 What a GPU would still need:
 
-1. **JSPI build variant** with the in-process hook (heap views, no JSON),
-   which removes the second parse and also serves training's E-step.
-2. **Measure on real GPUs** (at least one discrete and one integrated) and
+1. **Measure on real GPUs** (at least one discrete and one integrated) and
    tune: items per workgroup, ordering items for cache locality, chunking
    very large jobs, streaming the readback, perhaps subgroups. Every figure
    here is from SwiftShader, which the code turns down in earnest use.
-3. *(Optional)* GPU `fill_down` for training, following subby's
+2. *(Optional)* GPU `fill_down` for training, following subby's
    eigensubstitution counts; native GPU through Dawn or wgpu-native using
    the same WGSL.
 
@@ -728,8 +762,6 @@ What is left for the CPU after that is the DP itself, a couple of seconds at
 
 ## Open questions
 
-- Is a JSPI-only in-process path acceptable for the browser, with the
-  two-phase path elsewhere?
 - Precision policy. GPU f32 emissions are closer to the exact values than
   xrate's default log space, but they can break CYK ties differently from
   `-fp`: on the gap-stress alignment XDecoder reads a different frame in 2 of

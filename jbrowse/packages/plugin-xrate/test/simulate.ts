@@ -21,10 +21,11 @@ import type { XrateJob, XrateResult } from '../src/core/xrateOutput'
 export const repo = path.resolve(__dirname, '../../../..')
 export const read = (file: string) => fs.readFileSync(path.join(repo, file), 'utf8')
 
-export function xrateRunner() {
+export function xrateRunner(options: Record<string, unknown> = {}) {
   return new XrateRunner({
     moduleUrl: pathToFileURL(path.join(repo, 'bin/xrate-web.mjs')).href,
     wasmBinary: fs.readFileSync(path.join(repo, 'bin/xrate-web.wasm')),
+    ...options,
   })
 }
 

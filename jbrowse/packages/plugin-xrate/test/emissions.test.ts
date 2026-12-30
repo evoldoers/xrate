@@ -89,4 +89,15 @@ describe('emissions on an engine', () => {
     expect(asked.exitCode).toBe(0)
     expect(gc(asked)).toEqual(gc(await runner.run({ args, files })))
   })
+
+  it('leaves the JSPI build alone where there is no JSPI', async () => {
+    // Node.js has no WebAssembly.Suspending either, so naming the JSPI build
+    // must not make the runner fetch it; the in-process route is checked in a
+    // browser by webgpu/test/jspi.mjs
+    const runner = xrateRunner({ jspiModuleUrl: 'file:///nonexistent/xrate-web-jspi.mjs',
+                                 jspiWasmUrl: 'file:///nonexistent/xrate-web-jspi.wasm' })
+    const asked = await runner.run({ args, files, emissions: 'gpu' })
+    expect(asked.exitCode).toBe(0)
+    expect(gc(asked)).toEqual(gc(await runner.run({ args, files })))
+  })
 })

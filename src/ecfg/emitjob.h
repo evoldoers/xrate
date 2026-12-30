@@ -107,11 +107,31 @@ struct ECFG_emission_job
   bool read_tables (istream& in, vector<vector<Loge> >& tables, sstring& error) const;
   bool read_binary_tables (istream& in, vector<vector<Loge> >& tables, sstring& error) const;
 
+  // Asks the JavaScript host for the tables and waits for them, without
+  // writing anything out: the WebAssembly build with JavaScript Promise
+  // Integration only (bin/xrate-web-jspi.*, built by 'make wasm-jspi'). The
+  // host answers through Module.xrateEmissions(jobJson, values), which
+  // resolves to one f64 per value, the signatures' tables one after another.
+  //
+  // Returns true with the tables; or false with an empty message, meaning the
+  // host has no engine and xrate should prune for itself, which is also what
+  // every other build answers; or false with a message, meaning what came
+  // back does not fit the job.
+  bool compute_in_js (vector<vector<Loge> >& tables, sstring& error) const;
+
+  // Whether compute_in_js has a host to ask: a WebAssembly build with JSPI
+  // whose Module.xrateEmissions is a function. Cheap, so that a run builds the
+  // job only when something can answer it.
+  static bool js_emissions_possible ();
+
   // Fills the matrix's emission log-likelihoods from the tables instead of
   // pruning (ECFG_EM_matrix::fill_up), adding the annotation terms, as
   // compute_phylo_likelihoods_with_beagle() does: call it before fill().
   // The matrix must be the one the job was made from.
   void use_tables (ECFG_EM_matrix& matrix, const vector<vector<Loge> >& tables) const;
+
+  // The number of values a complete set of tables holds.
+  size_t total_table_length () const;
 };
 
 #endif /* ECFG_EMITJOB_INCLUDED */

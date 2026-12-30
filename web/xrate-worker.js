@@ -14,7 +14,13 @@ import { XrateRunner } from './xrate-runner.js';
 const params = new URL(import.meta.url).searchParams;
 const moduleUrl = new URL(params.get('module') || './xrate-web.mjs', import.meta.url).href;
 const wasmUrl = new URL(params.get('wasm') || './xrate-web.wasm', import.meta.url).href;
-const runner = new XrateRunner({ moduleUrl, wasmUrl });
+// The JSPI build, if this one was copied here: the runner loads it in place of
+// the plain one when the browser has JSPI and a GPU worth using, and then
+// xrate waits in process for its emission log-likelihoods. Nothing else
+// downloads it.
+const jspiModuleUrl = new URL(params.get('jspi') || './xrate-web-jspi.mjs', import.meta.url).href;
+const jspiWasmUrl = new URL(params.get('jspiWasm') || './xrate-web-jspi.wasm', import.meta.url).href;
+const runner = new XrateRunner({ moduleUrl, wasmUrl, jspiModuleUrl, jspiWasmUrl });
 
 self.onmessage = async (event) => {
   const { id, type, args, files, stdin, emissions } = event.data;

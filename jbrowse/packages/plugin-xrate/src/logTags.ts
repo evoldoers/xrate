@@ -110,5 +110,5 @@ export const logTags: LogTag[] = [
   { name: 'TREE_ALIGN', description: 'building a tree from an alignment: each row, and each pairwise alignment it changes', levels: [3, 4, 5, 6], modules: ['tree'] },
   { name: 'TREE_EM', description: 'branch-length EM: the counts for each nonterminal, each iteration, and the tree it produces', levels: [2, 3, 4, 5, 6, 7], modules: ['ecfg', 'hsm'] },
   { name: 'TREE_EM_DEBUG', description: 'the probability behind each branch-length EM count', levels: [1], modules: ['ecfg', 'hsm'] },
-  { name: 'XRATE', description: 'each stage of the run as it starts: tree estimation, branch-length EM, row placement, training, annotation', levels: [6, 7], modules: ['ecfg'] },
+  { name: 'XRATE', description: 'each stage of the run as it starts: tree estimation, branch-length EM, row placement, training, annotation', levels: [5, 6, 7], modules: ['ecfg'] },
 ]

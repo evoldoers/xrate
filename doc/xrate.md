@@ -716,6 +716,7 @@ These apply both to training and to branch-length optimization.
 | `-lp`, `--log-prune` | Do Felsenstein pruning in log space, as earlier versions did by default. Slower, and less exact (log-space sums use a lookup table, with errors of up to about 0.001 nats each); use it to reproduce earlier results. Runs that need only the Inside algorithm prune in probability space regardless, as they always did. |
 | `-ej`, `--emission-job` *file* | Describe this run's emission log-likelihoods as a job for an external engine, write it to *file* as JSON, and stop before the dynamic programming. |
 | `-et`, `--emission-tables` *file* | Read emission log-likelihoods computed by an external engine from *file*, in place of Felsenstein pruning. |
+| `-ejs`, `--js-emissions` | Ask the JavaScript host for this run's emission log-likelihoods and wait for them, in place of Felsenstein pruning. Only the WebAssembly build with JavaScript Promise Integration can do this; every other build, and a host with no engine, prunes and says so. |
 
 `-bgl` (`--beagle`) is accepted, but this build of `xrate` does not include
 the Beagle library and only prints a warning.
@@ -730,6 +731,15 @@ log-likelihoods without the annotation terms, which xrate adds.
 an engine of WGSL kernels that computes them on a GPU; in the browser, the
 web front end and the JBrowse plugin use it for every annotation run on a
 machine whose GPU is worth using.
+
+`-ejs` is the same exchange without the files: xrate hands the job to the
+JavaScript function `Module.xrateEmissions(json, count)`, waits for it to
+resolve to one double per value, and goes on. It needs the build that `make
+wasm-jspi` produces, where xrate can wait for a promise; it parses the
+grammar once instead of twice, and serves a run over several alignments,
+each matrix asking for itself. Passing it to any other build is harmless:
+the run prunes for itself and logs that it did.
+[doc/WebGPU.md](WebGPU.md) compares what the two routes cost.
 
 ### Ancestral reconstruction
 

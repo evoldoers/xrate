@@ -39,8 +39,9 @@ missing or fails.
 | `test/browser.mjs` | Checks the WebGPU engine in headless Chromium, on the page and in a Worker. |
 | `test/bench.mjs` | Times an engine on a job. |
 | `test/compute-tables.mjs`, `src/tables.js` | Computes a job's emission tables and writes them in a format xrate reads (`ECFG_emission_job::read_tables`), text or binary. |
-| `test/chain.mjs` | Checks the whole route in Chromium: the WebAssembly build writes the job, the kernels compute it, xrate reads the tables back. Needs `make web`. |
-| `jspi/` | A demonstration of the in-process transport: C++ (WebAssembly, with wasm exceptions) waiting for an asynchronous WebGPU computation through JSPI. |
+| `test/chain.mjs` | Checks the two-phase route in Chromium: the WebAssembly build writes the job, the kernels compute it, xrate reads the tables back. Needs `make web`. |
+| `test/jspi.mjs` | Checks the in-process route in Chromium: the JSPI build suspends, the host answers from the oracle, the run resumes. Needs `make wasm-jspi` and `make web`. |
+| `jspi/` | The in-process transport on its own, without xrate: C++ (WebAssembly, with wasm exceptions) waiting for an asynchronous WebGPU computation through JSPI. |
 
 ## Running the tests
 
@@ -81,7 +82,16 @@ without a GPU, Chromium uses SwiftShader):
 
 ```sh
 node test/browser.mjs /tmp/xrate-cases          # main thread and Worker
-make web && node test/chain.mjs                # the whole route, in Chromium
+make web && node test/chain.mjs                # the two-phase route, in Chromium
+make wasm-jspi && make web && node test/jspi.mjs   # the in-process route, in Chromium
+```
+
+Both route tests take xrate's own arguments after the grammar and the
+alignment, so any case can be checked and timed:
+
+```sh
+node test/chain.mjs grammars/XDecoder.eg data/xrate/Purine.stock -l 104
+node test/jspi.mjs  grammars/XDecoder.eg data/xrate/Purine.stock -l 104
 ```
 
 Each test prints, per case, the number of emissions compared and whether all
@@ -105,7 +115,7 @@ node test/bench.mjs big.job.json --backend=oracle --kind=pair --limit=20000
 node test/bench.mjs big.job.json --backend=webgpu --repeat=2
 ```
 
-## The JSPI demonstration
+## JSPI on its own
 
 ```sh
 source /path/to/emsdk/emsdk_env.sh

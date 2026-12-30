@@ -113,6 +113,7 @@ figure for printing.
 | `xrate-worker.js` | A Web Worker that runs xrate with `xrate-runner.js` |
 | `xrate-client.js` | Runs jobs in that worker from the page, with progress and cancellation |
 | `xrate-emissions.js` | Loads the emission engine (`emissions/`, from `webgpu/src/`) and asks for a GPU device, once per thread |
+| `xrate-web-jspi.mjs`, `.wasm` | xrate built with JavaScript Promise Integration, if `make wasm-jspi` built it: the runner loads this one in place of `xrate-web.mjs` when the browser has JSPI and a GPU worth using, and xrate then waits in process for its emission log-likelihoods instead of being run twice. No other browser downloads it. |
 
 `make web` copies these, the WebAssembly build, the emission engine,
 `grammars/` and the example alignments into `build/web`.

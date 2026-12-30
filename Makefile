@@ -122,6 +122,20 @@ OPTFLAGS ?= -O3
 CHIBI_OPTFLAGS ?= -O2
 endif
 
+# JSPI=1, with WASM=1: build with JavaScript Promise Integration, so that
+# xrate can hand a run's emission log-likelihoods to its JavaScript host and
+# await them (--js-emissions; src/ecfg/emitjob.cc, doc/WebGPU.md). It is a
+# variant of its own, since every object needs the define, and its programs
+# are named with a -jspi suffix. Usually invoked as 'make wasm-jspi'.
+JSPI_LDFLAGS :=
+WASM_SUFFIX  :=
+ifeq ($(JSPI),1)
+VARIANT      := wasm-jspi
+CPPFLAGS     += -DXRATE_JSPI
+JSPI_LDFLAGS := -sJSPI
+WASM_SUFFIX  := -jspi
+endif
+
 BUILD    := build/$(VARIANT)
 BINDIR   := bin
 
@@ -219,8 +233,8 @@ NODE     ?= node
 #                  files: node bin/xrate.js [xrate options] [files]
 #   xrate-web.mjs  ES module for browsers (and Node.js), with an in-memory
 #                  file system; exports a factory, createXrate()
-WASM_NODE := $(BINDIR)/xrate.js
-WASM_WEB  := $(BINDIR)/xrate-web.mjs
+WASM_NODE := $(BINDIR)/xrate$(WASM_SUFFIX).js
+WASM_WEB  := $(BINDIR)/xrate-web$(WASM_SUFFIX).mjs
 WASM_LDFLAGS ?= $(WASM_EH) -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=8MB -sEXIT_RUNTIME=1
 WASM_NODE_LDFLAGS ?= -sNODERAWFS=1 -sENVIRONMENT=node
 WASM_WEB_LDFLAGS  ?= -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createXrate -sINVOKE_RUN=0 \
@@ -245,7 +259,7 @@ SCHEME_EMBEDDED_SRC := src/util/scheme_embedded.cc
 # ---------------------------------------------------------------------------
 # Targets
 
-.PHONY: all wasm wasm-binaries web jbrowse aligner aligner-wasm aligner-test fasttree-wasm grammar-library test test-wasm test-web check-gc gc-stress-binaries check-sanitize generate check-generated doc doc-test clean
+.PHONY: all wasm wasm-jspi wasm-binaries web jbrowse aligner aligner-wasm aligner-test fasttree-wasm grammar-library test test-wasm test-web check-gc gc-stress-binaries check-sanitize generate check-generated doc doc-test clean
 .DEFAULT_GOAL := all
 
 all: $(XRATE)
@@ -257,13 +271,20 @@ wasm:
 	@command -v em++ >/dev/null || { echo "em++ not found: install the Emscripten SDK (https://emscripten.org) and run 'source emsdk_env.sh'" >&2; exit 1; }
 	$(MAKE) WASM=1 wasm-binaries
 
+# The same program built with JSPI, as bin/xrate-web-jspi.*: a browser that has
+# JSPI and a GPU runs this one, and xrate waits in process for the emission
+# log-likelihoods instead of writing a job out and being run twice.
+wasm-jspi:
+	@command -v em++ >/dev/null || { echo "em++ not found: install the Emscripten SDK (https://emscripten.org) and run 'source emsdk_env.sh'" >&2; exit 1; }
+	$(MAKE) WASM=1 JSPI=1 $(BINDIR)/xrate-web-jspi.mjs
+
 wasm-binaries: $(WASM_NODE) $(WASM_WEB)
 
 $(WASM_NODE): $(BUILD)/obj/ecfg/xrate.o $(LIBXRATE) | $(BINDIR)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WASM_LDFLAGS) $(WASM_NODE_LDFLAGS) -o $@ $< $(LIBXRATE) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WASM_LDFLAGS) $(JSPI_LDFLAGS) $(WASM_NODE_LDFLAGS) -o $@ $< $(LIBXRATE) $(LDLIBS)
 
 $(WASM_WEB): $(BUILD)/obj/ecfg/xrate.o $(LIBXRATE) | $(BINDIR)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WASM_LDFLAGS) $(WASM_WEB_LDFLAGS) -o $@ $< $(LIBXRATE) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WASM_LDFLAGS) $(JSPI_LDFLAGS) $(WASM_WEB_LDFLAGS) -o $@ $< $(LIBXRATE) $(LDLIBS)
 
 # Tests. TESTS selects some of them (see tests/run-tests.pl), e.g.
 #   make test TESTS=scheme
@@ -340,6 +361,10 @@ web: wasm
 	rm -rf $(WEBDIR)
 	mkdir -p $(WEBDIR)/examples
 	cp $(WEB_SRC) $(WASM_WEB) $(WASM_WEB:.mjs=.wasm) $(WEBDIR)/
+	@if [ -f $(BINDIR)/xrate-web-jspi.mjs ]; then \
+	  cp $(BINDIR)/xrate-web-jspi.mjs $(BINDIR)/xrate-web-jspi.wasm $(WEBDIR)/ && \
+	  echo "Included the JSPI build, for browsers that have JSPI and a GPU"; \
+	fi
 	cp -R grammars $(WEBDIR)/grammars
 	mkdir -p $(WEBDIR)/emissions
 	cp $(EMISSION_ENGINE) $(WEBDIR)/emissions/
@@ -447,7 +472,9 @@ $(BINDIR):
 	mkdir -p $@
 
 clean:
-	rm -rf build $(XRATE) $(WASM_NODE) $(WASM_NODE:.js=.wasm) $(WASM_WEB) $(WASM_WEB:.mjs=.wasm) $(FASTTREE_WASM) $(FASTTREE_WASM:.mjs=.wasm)
+	rm -rf build $(XRATE) $(BINDIR)/xrate.js $(BINDIR)/xrate.wasm \
+	  $(BINDIR)/xrate-web.mjs $(BINDIR)/xrate-web.wasm \
+	  $(BINDIR)/xrate-web-jspi.mjs $(BINDIR)/xrate-web-jspi.wasm $(FASTTREE_WASM) $(FASTTREE_WASM:.mjs=.wasm)
 
 -include $(LIB_OBJS:.o=.d) $(CHIBI_OBJS:.o=.d) $(BUILD)/obj/ecfg/xrate.d \
          $(patsubst tests/unit/%.cc,$(BUILD)/obj/tests/%.d,$(UNIT_TEST_SRCS))

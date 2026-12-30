@@ -52,6 +52,11 @@ const WORKDIR = '/work';
  * @typedef {object} XrateRunnerOptions
  * @property {string} [moduleUrl]  URL of xrate-web.mjs
  * @property {string} [wasmUrl]  URL of xrate-web.wasm
+ * @property {string} [jspiModuleUrl]  URL of xrate-web-jspi.mjs, the build that
+ *   waits in process for its emission log-likelihoods; loaded in place of
+ *   moduleUrl when the browser has JavaScript Promise Integration and there is
+ *   an engine to answer it
+ * @property {string} [jspiWasmUrl]  URL of xrate-web-jspi.wasm
  * @property {Function} [createModule]  the factory exported by xrate-web.mjs
  * @property {WebAssembly.Module} [wasmModule]  xrate-web.wasm, compiled
  * @property {BufferSource} [wasmBinary]  the bytes of xrate-web.wasm
@@ -87,13 +92,25 @@ export class XrateRunner {
   }
 
   async _load() {
-    const { moduleUrl, wasmUrl, wasmBinary } = this.options;
+    // Prefer the JSPI build, which waits in process for the emissions instead
+    // of writing a job out and being run twice. It is worth loading only if
+    // there is an engine to wait for; it behaves like the plain build for
+    // every other run.
+    this.engine = undefined;
+    const { jspiModuleUrl, jspiWasmUrl } = this.options;
+    if (jspiModuleUrl && typeof WebAssembly.Suspending === 'function' && !this.options.createModule)
+      this.engine = await emissionEngine(this.options.emissionsUrl);
+    const jspi = Boolean(this.engine);
+    const moduleUrl = jspi ? jspiModuleUrl : this.options.moduleUrl;
+    const wasmUrl = jspi ? jspiWasmUrl : this.options.wasmUrl;
+    const wasmBinary = jspi ? undefined : this.options.wasmBinary;
+    this.inProcess = jspi;
     let createModule = this.options.createModule;
     if (!createModule) {
       if (!moduleUrl) throw new Error('XrateRunner: moduleUrl is required');
       createModule = (await import(/* webpackIgnore: true */ moduleUrl)).default;
     }
-    let wasmModule = this.options.wasmModule;
+    let wasmModule = jspi ? undefined : this.options.wasmModule;
     if (!wasmModule) {
       if (wasmBinary) {
         wasmModule = await WebAssembly.compile(wasmBinary);
@@ -124,8 +141,12 @@ export class XrateRunner {
    * @returns {Promise<XrateResult>}
    */
   async run(job = {}) {
+    await this.init();
     if (job.emissions !== 'gpu') return this.runOnce(job);
-    const engine = await emissionEngine(this.options.emissionsUrl);
+    if (this.inProcess)
+      return this.runOnce({ ...job, args: [...(job.args || []), '--js-emissions'],
+                            xrateEmissions: (text) => this.engine.values(text) });
+    const engine = this.engine ?? await emissionEngine(this.options.emissionsUrl);
     if (!engine) return this.runOnce(job);
     return this.runWithEngine(job, engine);
   }
@@ -175,7 +196,7 @@ export class XrateRunner {
    * @param {XrateJob} [job]
    * @returns {Promise<XrateResult>}
    */
-  async runOnce({ args = [], files = {}, stdin = '', onStdout, onStderr } = {}) {
+  async runOnce({ args = [], files = {}, stdin = '', xrateEmissions, onStdout, onStderr } = {}) {
     await this.init();
     const stdout = [];
     const stderr = [];
@@ -183,6 +204,8 @@ export class XrateRunner {
     let inputPos = 0;
     const module = await this.createModule({
       noInitialRun: true,
+      // the C++ awaits this for a run's emission log-likelihoods, through JSPI
+      xrateEmissions,
       print: (line) => { stdout.push(line); if (onStdout) onStdout(line); },
       printErr: (line) => { stderr.push(line); if (onStderr) onStderr(line); },
       stdin: () => (inputPos < input.length ? input[inputPos++] : null),
@@ -205,7 +228,8 @@ export class XrateRunner {
     const start = now();
     let exitCode;
     try {
-      exitCode = module.callMain(args.map(String));
+      // in the JSPI build main suspends, so callMain gives a promise
+      exitCode = await module.callMain(args.map(String));
     } catch (err) {
       // callMain normally turns exit() and uncaught C++ exceptions into an
       // exit status; anything else is a crash of the WebAssembly program.

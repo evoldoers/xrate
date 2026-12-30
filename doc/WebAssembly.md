@@ -33,6 +33,24 @@ The build uses WebAssembly exception handling (`-fwasm-exceptions`), which
 needs Node.js 17 or later, or a browser from 2022 or later (Chrome 95,
 Firefox 100, Safari 15.2).
 
+### The JSPI build
+
+```sh
+make wasm-jspi
+```
+
+builds a third program, `xrate-web-jspi.mjs` and `xrate-web-jspi.wasm`: the
+web module again, with JavaScript Promise Integration (`-sJSPI`), so that
+`--js-emissions` can hand this run's emission log-likelihoods to the
+JavaScript host and wait for them (see [WebGPU.md](WebGPU.md)). It is a
+build variant of its own, in `build/wasm-jspi/`, since every object needs
+`-DXRATE_JSPI`; it comes out 0.2% larger than the plain build and runs at
+the same speed. `main` suspends in it, so `callMain` returns a promise.
+
+JSPI needs Chromium 137 or later, or Node.js 24. `make web` copies this
+build next to the plain one if it is there, and the runner picks it only in
+a browser that has JSPI and a GPU worth using.
+
 ## Running xrate under Node.js
 
 `bin/xrate.js` takes the same arguments as the native program and reads

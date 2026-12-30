@@ -75,6 +75,18 @@ const fastTree = [
   ['third_party/fasttree/LICENSE', 'dist/fasttree/LICENSE-fasttree'],
   ['third_party/fasttree/README.md', 'dist/fasttree/README-fasttree.md'],
 ]
+// The JSPI build, if this build has it ('make wasm-jspi'). The runner loads it
+// in place of the plain one when the browser has JSPI and a GPU worth using,
+// and xrate then waits in process for its emission log-likelihoods; no other
+// browser downloads it, and without it they all use the two-phase route.
+const haveJspi = fs.existsSync(path.join(repo, 'bin/xrate-web-jspi.mjs'))
+if (haveJspi) {
+  for (const name of ['xrate-web-jspi.mjs', 'xrate-web-jspi.wasm']) {
+    fs.mkdirSync(path.join(plugin, 'dist/xrate'), { recursive: true })
+    fs.copyFileSync(path.join(repo, 'bin', name), path.join(plugin, 'dist/xrate', name))
+  }
+}
+
 const haveFastTree = fs.existsSync(path.join(repo, 'bin/fasttree-web.mjs'))
 if (haveFastTree) {
   for (const [from, to] of fastTree) {
@@ -130,7 +142,7 @@ fs.writeFileSync(
   `// Written by scripts/copy-xrate.mjs: a hash of xrate's WebAssembly build\nexport const xrateBuild = '${hash.digest('hex').slice(0, 16)}'\n`,
 )
 console.log(
-  `Copied xrate into src/xrate and dist/xrate, the emission engine into dist/emissions, the aligner into dist/aligner, ` +
+  `Copied xrate${haveJspi ? ' (with its JSPI build)' : ''} into src/xrate and dist/xrate, the emission engine into dist/emissions, the aligner into dist/aligner, ` +
     `${haveFastTree ? 'FastTree into dist/fasttree, ' : ''}` +
     `and ${library.grammars.length} grammars (${Math.round(libraryBytes / 1024)} kB) into dist/grammars`,
 )

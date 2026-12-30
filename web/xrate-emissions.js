@@ -60,14 +60,30 @@ async function create(base) {
     device.destroy();
     return undefined;
   }
+  // The kernel computes in f32, which is closer to the exact values than
+  // xrate's own log-space arithmetic. The two answers below carry the same
+  // numbers and differ only in how they travel.
+  const compute = async (jobText) => {
+    const job = engine.prepareJob(jobText);
+    return { job, tables: engine.emissionTables(job, await device.compute(job)) };
+  };
   return {
     device: info.description || info.device || info.vendor || 'a WebGPU device',
-    // f32 is what the kernel computes in, and closer to the exact values than
-    // xrate's own log-space arithmetic
+    // as the binary file xrate reads (--emission-tables)
     tables: async (jobText) => {
-      const job = engine.prepareJob(jobText);
-      const results = await device.compute(job);
-      return engine.packTables(job, engine.emissionTables(job, results), 4);
+      const { job, tables } = await compute(jobText);
+      return engine.packTables(job, tables, 4);
+    },
+    // as one array for xrate to read out of the heap (--js-emissions): the
+    // signatures' tables one after another, in the order xrate asks for them
+    values: async (jobText) => {
+      const { tables } = await compute(jobText);
+      let n = 0;
+      for (const t of tables) n += t.length;
+      const out = new Float64Array(n);
+      let at = 0;
+      for (const t of tables) { out.set(t, at); at += t.length; }
+      return out;
     },
   };
 }

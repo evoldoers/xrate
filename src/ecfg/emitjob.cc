@@ -1,3 +1,5 @@
+#include <climits>
+#include <sstream>
 #include <cstdlib>
 #include <iomanip>
 #include <cstring>
@@ -331,6 +333,95 @@ bool ECFG_emission_job::read_binary_tables (istream& in, vector<vector<Loge> >& 
 	}
     }
   return true;
+}
+
+size_t ECFG_emission_job::total_table_length () const
+{
+  size_t total = 0;
+  for (int sig = 0; sig < (int) signatures.size(); ++sig)
+    total += (size_t) table_length (sig);
+  return total;
+}
+
+#if defined(__EMSCRIPTEN__) && defined(XRATE_JSPI)
+#include <emscripten/em_js.h>
+
+// Hands the job to the JavaScript host and waits for it, through JSPI. The
+// values come back as one f64 each, the signatures' tables one after another.
+// Returns how many the host produced, or -1 if it has no engine for them.
+//
+// The host runs while this is suspended, so it can grow the heap: HEAPF64 is
+// read after the await, not before, and `out` is a byte offset into whatever
+// buffer the heap has by then.
+EM_ASYNC_JS (int, xrate_js_emissions, (const char* job, int job_len, double* out, int count), {
+  if (typeof Module.xrateEmissions !== 'function') return -1;
+  const values = await Module.xrateEmissions (UTF8ToString (job, job_len), count);
+  if (!values) return -1;
+  const f = values instanceof Float64Array ? values : Float64Array.from (values);
+  const n = Math.min (count, f.length);
+  HEAPF64.set (n === f.length ? f : f.subarray (0, n), out >> 3);
+  return f.length;
+});
+EM_JS (int, xrate_js_has_emissions, (), {
+  return typeof Module.xrateEmissions === 'function' ? 1 : 0;
+});
+#endif /* __EMSCRIPTEN__ && XRATE_JSPI */
+
+bool ECFG_emission_job::js_emissions_possible ()
+{
+#if defined(__EMSCRIPTEN__) && defined(XRATE_JSPI)
+  return xrate_js_has_emissions() != 0;
+#else
+  return false;
+#endif
+}
+
+bool ECFG_emission_job::compute_in_js (vector<vector<Loge> >& tables, sstring& error) const
+{
+#if defined(__EMSCRIPTEN__) && defined(XRATE_JSPI)
+  const size_t total = total_table_length();
+  if (total > (size_t) INT_MAX)
+    {
+      error << "this run needs " << total << " emission log-likelihoods, too many to ask JavaScript for at once";
+      return false;
+    }
+  ostringstream json;
+  write_json (json);
+  const string text = json.str();
+  vector<double> values (total ? total : 1, 0.);
+  const int got = xrate_js_emissions (text.data(), (int) text.size(), &values[0], (int) total);
+  if (got < 0)
+    return false;   // no engine, and no error: the caller prunes instead
+  if ((size_t) got != total)
+    {
+      error << "JavaScript computed " << got << " emission log-likelihoods; this run needs " << total;
+      return false;
+    }
+  tables.assign (signatures.size(), vector<Loge>());
+  size_t at = 0;
+  for (int sig = 0; sig < (int) signatures.size(); ++sig)
+    {
+      const int len = table_length (sig);
+      vector<Loge>& table = tables[sig];
+      table.resize (len);
+      for (int i = 0; i < len; ++i, ++at)
+	{
+	  const double v = values[at];
+	  if (v != v)
+	    {
+	      error << "signature " << sig << ", entry " << i << ": not a number";
+	      return false;
+	    }
+	  table[i] = v < -InfinityLoge ? -InfinityLoge : v;
+	}
+    }
+  return true;
+#else
+  // every other build has no host to ask: prune, and say nothing about it
+  (void) tables;
+  (void) error;
+  return false;
+#endif
 }
 
 bool ECFG_emission_job::read_tables (istream& in, vector<vector<Loge> >& tables, sstring& error) const

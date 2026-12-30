@@ -145,7 +145,12 @@ export function runXrateHere(job: XrateJobHere): Promise<XrateResult> {
   if (!runner) {
     runner = import('./xrate/xrate-runner.js').then(({ XrateRunner }) => {
       const base = xrateBaseUrl()
+      // the JSPI build is loaded in place of the plain one, by a browser that
+      // has JSPI and a GPU worth using, and then xrate waits in process for
+      // its emission log-likelihoods rather than being run twice
       return new XrateRunner({ moduleUrl: `${base}xrate-web.mjs`, wasmUrl: `${base}xrate-web.wasm`,
+                               jspiModuleUrl: `${base}xrate-web-jspi.mjs`,
+                               jspiWasmUrl: `${base}xrate-web-jspi.wasm`,
                                emissionsUrl: emissionsBaseUrl() })
     })
     runner.catch(() => { runner = undefined })

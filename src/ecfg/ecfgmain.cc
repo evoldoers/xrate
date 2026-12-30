@@ -184,6 +184,7 @@ void ECFG_main::init_opts (const char* desc)
 
   opts.add ("ej -emission-job", emission_job_filename, "describe this run's emission log-likelihoods as a job for an external engine, write it to this file as JSON, and stop before the DP", false);
   opts.add ("et -emission-tables", emission_tables_filename, "read emission log-likelihoods computed by an external engine from this file, in place of Felsenstein pruning", false);
+  opts.add ("ejs -js-emissions", use_js_emissions = false, "ask the JavaScript host for this run's emission log-likelihoods and wait for them, in place of Felsenstein pruning (the WebAssembly build with JSPI; any other build prunes and says so)", false);
 
   opts.newline();
   opts.print_title ("Memory");
@@ -647,7 +648,30 @@ void ECFG_main::delete_loaded_grammars()
 bool ECFG_main::prepare_emissions (ECFG_EM_matrix& matrix)
 {
   if (!emission_job_filename.size() && !emission_tables_filename.size())
-    return true;
+    {
+      // A WebAssembly build with JSPI can ask its JavaScript host for the
+      // emissions and wait, which needs no files and parses the grammar once.
+      // Every other build, and a host with no engine, prunes for itself.
+      if (!use_js_emissions)
+	return true;
+      if (!ECFG_emission_job::js_emissions_possible())
+	{
+	  CTAG(5,XRATE) << "No JavaScript engine for this run's emissions; pruning instead\n";
+	  return true;
+	}
+      const ECFG_emission_job job (matrix);
+      vector<vector<Loge> > tables;
+      sstring error;
+      if (!job.compute_in_js (tables, error))
+	{
+	  if (error.size())
+	    THROWEXPR ("The emission log-likelihoods JavaScript computed don't fit this run: " << error);
+	  return true;
+	}
+      job.use_tables (matrix, tables);
+      CTAG(6,XRATE) << "JavaScript computed this run's emission log-likelihoods\n";
+      return true;
+    }
 
   const ECFG_emission_job job (matrix);
 

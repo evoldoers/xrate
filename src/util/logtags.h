@@ -328,6 +328,7 @@ const char* all_log_tag_info = "\n"
 "TREE_EM_DEBUG                1   ecfg            ecfg_branch_length_em.cc\n"
 "                             1   hsm             branch_length_em.cc\n"
 "XRATE                        7   ecfg            ecfgmain.cc\n"
-"                             6   ecfg            ecfgmain.cc\n";
+"                             6   ecfg            ecfgmain.cc\n"
+"                             5   ecfg            ecfgmain.cc\n";
 
 #endif /* LOGTAGS_INCLUDED */

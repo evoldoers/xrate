@@ -550,9 +550,10 @@ How restrictive is that for us? Not very, and not where it first appears:
   at a time, so a long xrate window would block the aligner behind it. The
   worker pool in [Running, caching and cancelling](#running-caching-and-cancelling)
   exists precisely to overlap those.
-- **Our own module does not fit Aioli's conventions**: the xrate build uses
-  JSPI, and the WebGPU path in `doc/WebGPU.md` assumes our own module
-  setup. Aioli loads a MODULARIZE'd module and calls it synchronously.
+- **Our own module does not fit Aioli's conventions**: xrate has a JSPI
+  build, whose `main` suspends, and the WebGPU path in `doc/WebGPU.md`
+  assumes our own module setup. Aioli loads a MODULARIZE'd module and calls
+  it synchronously.
 
 So the plan is two modules, not one: **xrate keeps its own module and its
 own worker**, and biowasm's tools run under Aioli in theirs, the two
@@ -1213,15 +1214,23 @@ deployments have; separate workers do not).
 Felsenstein pruning is most of an annotation run — 72% of one on 8 sequences,
 91% on 37 and 96% on 100 — and it is the same calculation for every
 subsequence, so it suits a GPU. An annotation run therefore asks for its
-emission log-likelihoods from WebGPU: xrate describes them as a job
-(`--emission-job`), WGSL kernels compute them, and xrate reads them back
-(`--emission-tables`) instead of pruning. Both phases parse the grammar and
-build the envelope, a second or two, against minutes of emissions.
+emission log-likelihoods from WebGPU, by one of two routes.
 
-Each xrate worker asks for a device once and remembers the answer. A thread
-with no WebGPU, or only a software adapter (which prunes more slowly than
-xrate's own CPU path), prunes on the CPU, as do training runs and runs over
-several alignments, which the job does not describe. The kernels work in f32,
+Where the browser has JavaScript Promise Integration, the worker loads the
+JSPI build of xrate (`xrate-web-jspi.mjs`, from `make wasm-jspi`), which
+hands the job to the worker and waits for the kernels in process
+(`--js-emissions`). Where it does not, xrate is run twice: once to describe
+the job (`--emission-job`), then again to read the tables back
+(`--emission-tables`) in place of pruning. The second route parses the
+grammar and builds the envelope twice, a second or two, against minutes of
+emissions.
+
+Each xrate worker asks for a device once and remembers the answer, and
+downloads the JSPI build only if it is going to use it. A thread with no
+WebGPU, or only a software adapter (which prunes more slowly than xrate's own
+CPU path), prunes on the CPU, as do training runs — and, on the two-phase
+route, runs over several alignments, which one job file cannot describe. The
+kernels work in f32,
 which is closer to the exact values than xrate's log space but can break a CYK
 tie differently: see [doc/WebGPU.md](../doc/WebGPU.md), which also has the
 measurements and what the engine is tested against.
