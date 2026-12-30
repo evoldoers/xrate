@@ -15,10 +15,12 @@ itself does not use it yet: the C++ hook is proposed in
   entries of states with the same signature, so XDecoder's 53 states need 24
   signatures, 15 by column and 9 by subsequence. What is left is dominated
   by the pair signatures, which do need one pruning per (i, j) in the
-  envelope. Emissions are then a minority of an annotation run: measured at
-  20% on 8 sequences and 32% on 37, over 1,000 columns at `-l 120` (see
-  [Measurements](#measurements)). A GPU can only take that part away, so
-  its ceiling on those two cases is 1.26× and 1.47×.
+  envelope. Those are what is left, and they are nearly all of an annotation
+  run: 72% of it on 8 sequences, 91% on 37 and 96% on 100, over 1,000
+  columns at `-l 120` (see [Measurements](#measurements)). The DP that
+  remains takes 1.6 to 2.8 seconds whatever the number of rows, as a DP over
+  subsequences and states should. A GPU takes the emissions away, so its
+  ceiling on those three cases is 3.6×, 11.6× and 27×.
 - **What to build.** Put emissions behind a small interface. xrate describes
   the work as an *emission job*: leaf vectors, tree, per-branch transition
   matrices, and one *signature* per distinct kind of emission. An engine
@@ -523,23 +525,27 @@ All native, on this machine (4 cores, no GPU), XDecoder, unless stated
 otherwise. The 8-row case is 15 nodes.
 
 **How much is left for a GPU to take.** XDecoder at `-l 120` over 1,000
-columns, timing the whole run against the emissions alone. The emission
-figures are `webgpu/harness/xrate-emitjob -timefp`, which prunes every entry
-of the envelope with `Fast_prune`; forcing the same run into log space
-(`-log NO_FAST_PRUNE`) costs the whole run +32.5 s at 37 rows, against the
-harness's +21.9 s for that set, so the run does compute them.
+columns of random sequence, each run computing the same 1,021,776 emissions
+(the envelope is the same; only the number of rows changes). Emission times
+are `webgpu/harness/xrate-emitjob -timefp`, which prunes every entry with
+`Fast_prune`, as the Inside algorithm does.
 
-| | 8 rows | 37 rows |
-| --- | --- | --- |
-| Whole annotation run | 18.2 s | 88.3 s |
-| Emissions in it (1.02M, 1.04M) | 3.7 s | 28.0 s |
-| Emissions' share | 20% | 32% |
-| Per emission | 3.6 µs | 27.0 µs |
-| Ceiling if emissions cost nothing | 1.26× | 1.47× |
+| | 8 rows | 37 rows | 100 rows |
+| --- | --- | --- | --- |
+| Whole annotation run (`-noa -s`) | 5.6 s | 30.8 s | 77.2 s |
+| Emissions in it | 4.1 s | 28.1 s | 74.4 s |
+| Emissions' share | 72% | 91% | 96% |
+| Per emission | 4.0 µs | 27.5 µs | 72.8 µs |
+| The rest of the run | 1.6 s | 2.7 s | 2.8 s |
+| Ceiling if emissions cost nothing | 3.6× | 11.6× | 27× |
 
-The emission share rises with the number of rows, because pruning costs more
-per emission while the DP's cost per (subsequence, state) does not, and the
-envelope holds the same subsequences either way.
+Pruning costs more per emission as rows are added, while the DP over
+subsequences and states does not, so the wider the alignment the more
+completely emissions dominate. Give the alignments no tree and the picture
+changes for a different reason: neighbour-joining and branch-length EM come
+on by default, and the branch-length EM builds its own CYK matrix over the
+whole `-l 120` envelope, which costs several times the annotation it
+precedes.
 
 | | 200 cols, `-l 60` | 2,000 cols, `-l 120` |
 | --- | --- | --- |
@@ -661,8 +667,8 @@ What a GPU would still need:
    eigensubstitution counts; native GPU through Dawn or wgpu-native using
    the same WGSL.
 
-Against that, the DP is now about two thirds of an annotation run, and
-nothing here touches it.
+What is left for the CPU after that is the DP itself, a couple of seconds at
+1,000 columns, and it does not grow with the number of rows.
 
 ## Open questions
 
