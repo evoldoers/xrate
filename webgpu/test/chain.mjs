@@ -1,7 +1,16 @@
 // The whole GPU emission route in a browser: xrate's WebAssembly build
 // describes a run's emission log-likelihoods as a job, the WGSL kernels compute
 // them, and xrate reads the binary tables back in place of pruning. The
-// annotation must come out exactly as a run that prunes for itself.
+// annotation must come out as it does from a run that prunes for itself, up to
+// near-ties between parses.
+//
+// The #=GC rows describe the single best parse, and scores are integers in
+// thousandths of a bit, so where two parses score within a few thousandths of
+// each other the rounding of the kernels' f32 values can pick the other one
+// (doc/WebGPU.md, Precision). A near-tie leaves the score of the best parse,
+// the score summed over all parses and the posterior probabilities where they
+// were. Those must agree whether or not the rows do, and rows that differ are
+// accepted only where the run reports scores to judge them by.
 //
 //   make web && node webgpu/test/chain.mjs [GRAMMAR ALIGNMENT [XRATE ARGS...]]
 //
@@ -73,9 +82,12 @@ window.go = async (files, args) => {
   const t1 = performance.now ();
   const computed = await runner.runWithEngine ({ args, files, onStderr: (line) => log.push (line) }, engine);
   const computedMs = performance.now () - t1;
-  const gc = (r) => r.stdout.split ('\\n').filter ((line) => line.startsWith ('#=GC'));
+  const lines = (r, pattern) => r.stdout.split ('\\n').filter ((line) => pattern.test (line));
+  const gc = (r) => lines (r, /^#=GC/);
+  const numbers = (r) => lines (r, /^#=GF +(SC_|WIG )/);
   return { adapter: device.adapterInfo, exit: [pruned.exitCode, computed.exitCode],
            pruned: gc (pruned), computed: gc (computed), log,
+           prunedNumbers: numbers (pruned), computedNumbers: numbers (computed),
            prunedMs, computedMs, kernelMs, emissions };
 };
 </script></body></html>`;
@@ -99,7 +111,8 @@ await page.goto ('http://localhost/');
 const result = await page.evaluate (([f, a]) => window.go (f, a), [files, args]);
 await browser.close ();
 
-const { adapter, exit, pruned, computed, log, prunedMs, computedMs, kernelMs, emissions } = result;
+const { adapter, exit, pruned, computed, log, prunedNumbers, computedNumbers,
+        prunedMs, computedMs, kernelMs, emissions } = result;
 const name = [adapter.vendor, adapter.architecture, adapter.device, adapter.description].filter (Boolean).join (' ');
 console.log (`adapter: ${name || 'unnamed'}${adapter.isFallbackAdapter ? ' (fallback)' : ''}`);
 const secs = (ms) => `${(ms / 1000).toFixed (2)} s`;
@@ -112,10 +125,49 @@ if (exit.some ((code) => code !== 0)) fail (`xrate exited with ${exit.join (' an
 if (!computed.length) fail ('the run wrote no #=GC annotation');
 if (!log.some ((line) => /computed this run's emission log-likelihoods/.test (line)))
   fail ('the engine was not used');
-for (let i = 0; i < Math.max (pruned.length, computed.length); ++i)
-  if (pruned[i] !== computed[i])
+
+// The scores (#=GF SC_*, in bits) and posterior probabilities (#=GF WIG).
+// A score may differ by one in the last place it is printed to. A posterior is
+// the exponential of a sum of integer scores, one unit of which is 6.9e-4 nats,
+// so it is only reproducible to a few times that even from exact emissions.
+const POSTERIOR_TOLERANCE = 0.01;
+const lastPlace = (text) => {
+  const [, decimals = '', exponent = '0'] = /^[-+]?\d*\.?(\d*)(?:e([-+]?\d+))?$/i.exec (text) || [];
+  return 10 ** (Number (exponent) - decimals.length);
+};
+if (prunedNumbers.length !== computedNumbers.length)
+  fail (`pruning reports ${prunedNumbers.length} scores and posteriors, the kernels ${computedNumbers.length}`);
+let scores = 0, worstPosterior = 0;
+prunedNumbers.forEach ((line, i) => {
+  const [p, c] = [line, computedNumbers[i]].map ((l) => l.trim ().split (/\s+/));
+  const isScore = p[1].startsWith ('SC_');
+  const at = 2;   // #=GF TAG VALUE ...
+  const [x, y] = [Number (p[at]), Number (c[at])];
+  if (Number.isNaN (x) || Number.isNaN (y)) {   // a wiggle track's header, or a score that is not a number
+    if (line !== computedNumbers[i]) fail (`the runs report different things\n  pruned:   ${line}\n  computed: ${computedNumbers[i]}`);
+    return;
+  }
+  const allowed = isScore ? 1.001 * Math.max (lastPlace (p[at]), lastPlace (c[at])) : POSTERIOR_TOLERANCE;
+  if (p[1] !== c[1] || (x !== y && !(Math.abs (x - y) <= allowed)))
+    fail (`${isScore ? 'a score' : 'a posterior probability'} differs by more than rounding\n  pruned:   ${line}\n  computed: ${computedNumbers[i]}`);
+  if (isScore) ++scores;
+  else worstPosterior = Math.max (worstPosterior, Math.abs (x - y));
+});
+
+const differing = [];
+for (let i = 0; i < Math.max (pruned.length, computed.length); ++i) {
+  if (pruned[i] === computed[i]) continue;
+  const [p, c] = [pruned[i], computed[i]].map ((l) => (l || '').split (/\s+/));
+  if (p[1] !== c[1] || !p[2] || !c[2] || p[2].length !== c[2].length || !scores)
     fail (`the annotation differs\n  pruned:   ${pruned[i]}\n  computed: ${computed[i]}`);
-console.log (`${computed.length} annotation row(s) over ${grammarFile}: the kernels annotate as pruning does`);
+  const columns = [...p[2]].flatMap ((ch, k) => (ch === c[2][k] ? [] : [k + 1]));
+  differing.push (`${p[1]} in ${columns.length} of ${p[2].length} columns (${columns.slice (0, 10).join (', ')}${columns.length > 10 ? ', ...' : ''})`);
+}
+const agreed = `${scores} score(s) agree${prunedNumbers.length > scores ? `, posteriors to ${worstPosterior.toExponential (1)}` : ''}`;
+if (differing.length)
+  console.log (`near-tie: the best parse differs, ${differing.join ('; ')}`);
+console.log (`${computed.length} annotation row(s) over ${grammarFile}: the kernels annotate as pruning does`
+             + `${differing.length ? ', up to near-ties' : ''} (${agreed})`);
 if (prunedMs < 2000)
   console.log ('(too short to time: try a larger grammar, alignment or band, e.g. '
                + 'grammars/XDecoder.eg data/xrate/Purine.stock -l 104)');
