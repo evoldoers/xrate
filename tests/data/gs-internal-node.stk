@@ -1,0 +1,9 @@
+# STOCKHOLM 1.0
+#=GF NH ((human:0.1,chimp:0.12)hc:0.05,(mouse:0.3,rat:0.28)mr:0.07)root;
+#=GS hc LINEAGE_LABEL primate
+#=GS mr LINEAGE_LABEL rodent
+human  acgtacgtaatgcgtacgatgcagctagcatgcatcgatcgaatgc
+chimp  acgtacgtaatgcgtacgatgcagctagcatgcatcgatcgaatgc
+mouse  acgtatgtaatgcgcacgatgcagttagcatgcatcgattgaatgc
+rat    acgtatgtaatgcgcacgatgaagttagcatgcgtcgattgaatgc
+//
