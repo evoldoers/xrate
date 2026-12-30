@@ -19,7 +19,7 @@
 // Worker (see xrate-worker.js and xrate-client.js) so the page stays
 // responsive.
 
-import { emissionEngine } from './xrate-emissions.js';
+import { emissionEngine, skipNote } from './xrate-emissions.js';
 
 // the files the two-phase emission route passes between its phases
 const EMISSION_JOB = 'emissions.job.json';
@@ -163,9 +163,17 @@ export class XrateRunner {
       if (job.onStderr) job.onStderr(this.loadNote);
       this.loadNote = undefined;   // say it once, not once a window
     }
-    if (this.inProcess)
+    if (this.inProcess) {
+      const note = (line) => { if (job.onStderr) job.onStderr(line); };
       return this.runOnce({ ...job, args: [...(job.args || []), '--js-emissions'],
-                            xrateEmissions: (text) => this.engine.values(text) });
+                            xrateEmissions: async (text) => {
+                              const values = await this.engine.values(text);
+                              // undefined: too small to be worth the GPU, and
+                              // xrate prunes it, so say which it was
+                              if (!values) note(skipNote(this.engine) ?? '');
+                              return values;
+                            } });
+    }
     const engine = this.engine ?? this.options.engine ?? await emissionEngine(this.options.emissionsUrl);
     if (!engine) return this.runOnce(job);
     return this.runWithEngine(job, engine);
@@ -196,6 +204,11 @@ export class XrateRunner {
       tables = await engine.tables(text);
     } catch (err) {
       note(`${engine.device} could not compute this run's emissions (${err && err.message ? err.message : err}), so xrate is computing them itself`);
+      return this.runOnce(job);
+    }
+    if (!tables) {
+      // too small to be worth the round trip (xrate-emissions.js)
+      note(skipNote(engine) ?? `This run is too small for ${engine.device}, so xrate is pruning it`);
       return this.runOnce(job);
     }
     note(`${engine.device} computed this run's emission log-likelihoods`);

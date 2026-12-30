@@ -9,7 +9,7 @@
 // and, in a browser, webgpu/test/browser.mjs.
 import { describe, expect, it } from 'vitest'
 
-import { itemsForSignature, prepareJob } from '../../../../webgpu/src/job.js'
+import { itemsForSignature, jobWork, prepareJob } from '../../../../webgpu/src/job.js'
 import { computeSignature } from '../../../../webgpu/src/oracle.js'
 import { emissionTables, packTables } from '../../../../webgpu/src/tables.js'
 
@@ -57,6 +57,40 @@ describe('emissions on an engine', () => {
     const job = JSON.parse(jobs[0]!)
     expect(job.format).toBe('xrate-emission-job')
     expect(job.signatures.length).toBeGreaterThan(0)
+  })
+
+  it('prunes for itself for a run too small to be worth the engine', async () => {
+    // an engine that declines the job, as one does below its minimum work
+    // (MIN_EMISSION_WORK, web/xrate-emissions.js)
+    const runner = xrateRunner()
+    const log: string[] = []
+    const small = { device: 'a choosy engine', tables: async () => undefined,
+                    lastSkip: { emissions: 740, nodes: 7, work: 2e6, minWork: 48e6 } }
+    const result = await runner.runWithEngine({ args, files, onStderr: (line: string) => log.push(line) }, small)
+    expect(result.exitCode).toBe(0)
+    expect(gc(result)).toEqual(gc(await runner.run({ args, files })))
+    expect(log.join('\n')).toMatch(/740 emissions over 7 tree nodes come to 2.00M of work, under the 48.00M/)
+  })
+
+  it('sizes a job without enumerating its items', async () => {
+    // jobWork counts what itemsForSignature would produce, which is what makes
+    // it cheap enough to decide on before computing anything
+    const runner = xrateRunner()
+    const jobs: string[] = []
+    await runner.runWithEngine({ args, files }, oracleEngine((text) => jobs.push(text)))
+    const job = prepareJob(jobs[0]!)
+    const size = jobWork(job)
+    let emissions = 0
+    let weighted = 0
+    for (const sig of job.signatures) {
+      const items = itemsForSignature(job, sig).start.length
+      emissions += items
+      weighted += items * job.chains[sig.chain].states
+    }
+    expect(size.emissions).toBe(emissions)
+    expect(size.nodes).toBe(job.nodes)
+    expect(size.work).toBe(weighted * job.nodes)
+    expect(size.work).toBeGreaterThan(0)
   })
 
   it('prunes for itself when the engine fails', async () => {

@@ -1226,7 +1226,12 @@ grammar and builds the envelope twice, a second or two, against minutes of
 emissions.
 
 Each xrate worker asks for a device once and remembers the answer, and
-downloads the JSPI build only if it is going to use it. A thread with no
+downloads the JSPI build only if it is going to use it. A run too small to be
+worth the round trip is declined and pruned on the CPU: the engine sizes each
+job as emissions × tree nodes × chain states, which predicts the pruning it
+would replace across grammars (see [doc/WebGPU.md](../doc/WebGPU.md)), so a
+window of a few hundred columns stays on the CPU and a window of a thousand
+does not. A thread with no
 WebGPU, or only a software adapter (which prunes more slowly than xrate's own
 CPU path), prunes on the CPU, as do training runs — and, on the two-phase
 route, runs over several alignments, which one job file cannot describe. The

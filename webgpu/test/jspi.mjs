@@ -119,6 +119,17 @@ window.go = async (files, args) => {
   const perAlignment = seen.calls.length - before;
   const bothPruned = await plain.run ({ args, files: twice });
 
+  // an engine that declines the job, as one does below its minimum work
+  // (MIN_EMISSION_WORK, web/xrate-emissions.js): xrate prunes in process, and
+  // the run says how big the job was
+  const smallLog = [];
+  const choosy = new XrateRunner ({ moduleUrl: '/xrate-web.mjs', wasmUrl: '/xrate-web.wasm',
+                                    jspiModuleUrl: '/xrate-web-jspi.mjs', jspiWasmUrl: '/xrate-web-jspi.wasm',
+                                    engine: { device: 'a choosy engine', values: async () => undefined,
+                                              lastSkip: { emissions: 7, nodes: 5, work: 3e6, minWork: 48e6 } } });
+  await choosy.init ();
+  const small = await choosy.run ({ args, files, emissions: 'gpu', onStderr: (line) => smallLog.push (line) });
+
   // and a browser that has JSPI, and an engine, but no JSPI build served: the
   // runner must fall back to the plain build and the two-phase route
   const missingLog = [];
@@ -132,10 +143,11 @@ window.go = async (files, args) => {
   const gc = (r) => r.stdout.split ('\\n').filter ((line) => line.startsWith ('#=GC'));
   return { jspi: true, calls: seen.calls, values: seen.values, log, missingLog, prunedMs, computedMs, hostMs,
            perAlignment, inProcess: [jspi.inProcess, missing.inProcess],
+           smallLog,
            exit: [pruned.exitCode, computed.exitCode, alone.exitCode, both.exitCode, bothPruned.exitCode,
-                  fellBack.exitCode],
+                  small.exitCode, fellBack.exitCode],
            pruned: gc (pruned), computed: gc (computed), alone: gc (alone),
-           both: gc (both), bothPruned: gc (bothPruned), fellBack: gc (fellBack) };
+           both: gc (both), bothPruned: gc (bothPruned), small: gc (small), fellBack: gc (fellBack) };
 };
 </script></body></html>`;
 
@@ -164,14 +176,14 @@ await browser.close ();
 
 const fail = (why) => { console.log (`FAIL: ${why}`); process.exit (1); };
 if (!result.jspi) fail ('this Chromium has no WebAssembly.Suspending, so there is no JSPI to test');
-const { calls, values, log, missingLog, prunedMs, computedMs, hostMs, perAlignment, inProcess, exit,
-        pruned, computed, alone, both, bothPruned, fellBack } = result;
+const { calls, values, log, missingLog, smallLog, prunedMs, computedMs, hostMs, perAlignment, inProcess, exit,
+        pruned, computed, alone, both, bothPruned, small, fellBack } = result;
 const secs = (ms) => `${(ms / 1000).toFixed (2)} s`;
 console.log (`${calls.length} call(s) to the engine, for ${values} emission log-likelihoods in all`);
 console.log (`pruning on the CPU:   ${secs (prunedMs)}`);
 console.log (`waiting for the host: ${secs (computedMs)} (${secs (hostMs)} of it in the engine, which is the oracle`
              + ' on the CPU, so the rest is what the route itself costs)');
-if (process.env.VERBOSE) for (const line of [...log, ...missingLog]) console.log (`  ${line}`);
+if (process.env.VERBOSE) for (const line of [...log, ...smallLog, ...missingLog]) console.log (`  ${line}`);
 if (exit.some ((code) => code !== 0)) fail (`xrate exited with ${exit.join (', ')}`);
 if (!inProcess[0]) fail ('the runner did not load the JSPI build');
 if (calls[0] !== 'values') fail (`the first run asked the engine for '${calls[0]}', not the heap`);
@@ -186,6 +198,9 @@ differs (pruned, computed, 'the annotation differs');
 differs (pruned, alone, 'a host with no engine did not prune for itself');
 if (perAlignment !== 2) fail (`two alignments asked the engine ${perAlignment} time(s), not twice`);
 differs (bothPruned, both, 'two alignments in one run differ');
+differs (pruned, small, 'a job the engine declined was not pruned as usual');
+if (!smallLog.some ((line) => /3.00M of work, under the 48.00M/.test (line)))
+  fail ('the run did not say how big the job the engine declined was');
 if (inProcess[1]) fail ('the runner claimed a JSPI build that is not served');
 if (!missingLog.some ((line) => /JSPI build did not load/.test (line)))
   fail ('the runner did not say why it was not waiting in process');
@@ -193,5 +208,5 @@ if (!missingLog.some ((line) => /the oracle computed this run's emission log-lik
   fail ('the fallback did not take the two-phase route');
 differs (pruned, fellBack, 'the two-phase fallback differs');
 console.log (`${computed.length} annotation row(s) over ${grammarFile}: xrate waits for the host and annotates as`
-             + ' pruning does, asks once per alignment, prunes for itself when the host has no engine, and takes'
-             + ' the two-phase route where its JSPI build is not served');
+             + ' pruning does, asks once per alignment, prunes for itself when the host has no engine or declines'
+             + " the job as too small, and takes the two-phase route where its JSPI build is not served");

@@ -97,6 +97,34 @@ export function prepareJob (json) {
 // goes to output[outIndex[i]], where the output is indexed by start (Left),
 // end (Right) or envelope subsequence index (Pair), as in the reference files
 // that xrate-emitjob writes.
+// How much work a prepared job is, without enumerating its items: the number
+// of emissions each signature needs, and those weighted by the number of
+// states in the signature's chain and by the number of nodes in the tree.
+//
+// `work` is what decides whether a job is worth a GPU (web/xrate-emissions.js).
+// Pruning one emission costs about a fixed amount plus a term per node per
+// chain state: measured natively over the same 1,000-column alignment, the
+// per-node cost of a Fast_prune emission is 0.099 us for a 4-state chain
+// (-p rev) and 1.61 us for a 64-state one (-p codon), so the cost tracks
+// nodes * states and not nodes * states^2.
+export function jobWork (job) {
+  const N = job.columns;
+  let emissions = 0, weighted = 0;
+  for (const sig of job.signatures) {
+    let items;
+    if (sig.kind === 'left') items = Math.max (0, N - sig.lEmit + 1);
+    else if (sig.kind === 'right') items = Math.max (0, N - sig.rEmit + 1);
+    else {
+      items = 0;
+      const len = job.envelope.len;
+      for (let i = 0; i < len.length; ++i) if (len[i] >= sig.emitSize) ++items;
+    }
+    emissions += items;
+    weighted += items * job.chains[sig.chain].states;
+  }
+  return { emissions, nodes: job.nodes, work: weighted * job.nodes };
+}
+
 export function itemsForSignature (job, sig) {
   const N = job.columns;
   const start = [], end = [], outIndex = [];

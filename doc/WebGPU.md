@@ -715,6 +715,48 @@ starts. What the in-process route is really for is everything else in the
 list above: no files, several alignments in one run, and somewhere to put
 training's emissions later.
 
+### The smallest run worth a GPU
+
+A GPU pays a fixed price per job — the dispatch, the readback, and on the
+two-phase route the second parse — so below some size it loses to pruning on
+the CPU. The engine therefore sizes each job before computing it
+(`jobWork`, `webgpu/src/job.js`) and declines one that is too small, which
+makes xrate prune for itself, in process or through the fallback, with a line
+in the log saying how big the job was.
+
+The size that matters is **emissions × tree nodes × the states of each
+emission's chain**, not emissions × tree nodes. Pruning one emission costs
+about a fixed amount plus a term per node per chain state; over the same
+1,000-column alignment and tree, `Fast_prune` costs
+
+| chain | states | 15 nodes | 73 nodes | per node |
+|---|---|---|---|---|
+| `-p rev` | 4 | 2.98 µs | 8.70 µs | 0.099 µs |
+| `-p dinuc` | 16 | 10.93 µs | | |
+| `-p codon` | 64 | 23.81 µs | 117.41 µs | 1.61 µs |
+
+so the marginal cost tracks nodes × states (16× the states, 16.4× the slope),
+not nodes × states². Weighted that way, the measure predicts the pruning it
+would replace to within about a factor of two over four grammars, 4 to 64
+states and 7 to 73 nodes:
+
+| job | work | pruning | s per 1M of work |
+|---|---|---|---|
+| XDecoder, 1,000 columns, 37 rows, `-l 120` | 1,199M | 28.1 s | 0.023 |
+| XDecoder, 104 columns, 37 rows | 7.9M | 0.21 s | 0.027 |
+| codon, 1,000 columns, 37 rows | 9.6M | 0.35 s | 0.037 |
+| `rev`, 1,000 columns, 8 rows | 0.06M | 0.003 s | 0.050 |
+
+The unweighted count does not: that codon run comes to 0.22M emissions ×
+nodes, a third of the 104-column XDecoder window's 0.58M, while costing
+two-thirds more to prune.
+
+`MIN_EMISSION_WORK` is 48M, which is the crossover measured on an Apple GPU —
+about 3 million emissions × tree nodes for a nucleotide grammar, where the
+weighting multiplies by about 16. Pass `minWork` to `emissionEngine` to
+retune it. At that setting a 1,000-column window of any of these grammars
+goes to the GPU and a window of a few hundred columns does not.
+
 ## xrate issues found along the way
 
 - **Log-space emissions are inexact** (lookup-table `NatsPSum`): up to
